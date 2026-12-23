@@ -132,6 +132,7 @@ static void drawLetters(street::Font &font) {
     font.pixels.resize(N * N);
     for (size_t i = 0; i < font.pixels.size(); ++i)
         font.pixels[i] = bytes[i * 4 + 3];
+    font.addGothic(street::Pack("streets/blackletter.gz"));
 }
 static NSData *readFile(string file) {
     auto data = [NSData dataWithContentsOfFile:@(file.c_str()) options:NSDataReadingMappedIfSafe error:nil];
@@ -467,6 +468,7 @@ struct Engine {
             // Moonless nights still need a direction for the shadow maps.
             globals.sun = vec(d.sun, smooth(d.sun.y / .02f));
         }
+        globals.moon.w = float(fmod(unixSeconds + 8 * 3600., 86400.) / 3600); // for the hands of the street clocks
         V sun = globals.sun.xyz;
         V side = simd_normalize(simd_cross(sun, fabsf(sun.y) > .98f ? V{0, 0, 1} : V{0, 1, 0}));
         V rise = simd_cross(side, sun);

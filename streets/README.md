@@ -12,7 +12,8 @@ These files hold everything that the Mac app draws and simulates at street level
 | `tunnel.gz` | The two bores of the Northbridge Tunnel, their mouths and the cuttings that lead there | OpenStreetMap; shape and fittings from [video and photographs](../references/ATTRIBUTION.md#northbridge-tunnel) |
 | `people.gz`, `people-*.gz` | 40 people and 24 movements | Microsoft Rocketbox |
 | `trees.gz`, `leaves-*.jpg` | 12 kinds of tree and shrub, grown by `trees.py` | Drawn for this project |
-| `surface-*.jpg` | 24 ground, wall and roof materials | Drawn by `textures.py`; asphalt and lawn from Poly Haven |
+| `surface-*.jpg` | 28 ground, wall and roof materials | Drawn by `textures.py`; asphalt and lawn from Poly Haven |
+| `blackletter.gz` | The letters on the signs of London Court | Drawn by `blackletter.py` from [Manufacturing Consent](../CREDITS.md#the-street-layer) |
 | `openness.gz` | How much sky each part of the street sees | Computed from the buildings |
 | `landmarks.json` | Heights, facades and roofs set by hand from photographs | [Photo list](../references/street-photos.json) |
 | `kept.json`, `corridor.json` | Buildings and the foreshore strip that keep their earlier hand-made models | This project |
@@ -29,6 +30,7 @@ These files hold everything that the Mac app draws and simulates at street level
 - **Bridges** are mapped without heights. `levels.py` gives each one room for whatever passes beneath it, limits how steep a street can be, keeps the two directions of a divided street level with each other and lays every junction in one plane, and `footbridges.py` brings streets, ramps and stairs down to the ground from there. Their slopes are therefore estimates. Where a bridge and a street still do not meet at the same height, the app lays a short ramp from kerb to kerb when it starts ([`street_ways.hpp`](../src/street_ways.hpp)).
 - **Buildings across a street.** `buildings.py` lifts the ones that are bridges, opens a passage through others and cuts the rest back to the kerb.
 - **New buildings.** The photographs of the WACA Ground and of ECU City show them before they were finished in 2026. The WACA's northern pavilion and ECU City's glass follow written descriptions, so their details are estimates.
+- **London Court** stands on its mapped outline. `street_court.hpp` builds the fronts, the passages and 24 houses after photographs and videos. Their widths, heights and order are estimates, and the shops are invented.
 - **Trees** in the City of Perth stand at their surveyed positions with their recorded species. Elsewhere they are placed by land use.
 
 After 15 March 2027 the app repeats the last matching week of the timetable. Run `transit.py` on a newer feed to update it.
@@ -52,6 +54,7 @@ python streets/openness.py build/streets streets
 python streets/footways.py build/streets streets
 python streets/transit.py GTFS_FOLDER build/streets streets
 python streets/textures.py streets && python streets/trees.py streets
+python streets/blackletter.py FONT.woff streets/blackletter.gz
 ```
 
 `paths.cpp` needs a Mac, because it reads the packed streets through the app's own headers. `corridor.py` finds the outline of the strip that keeps its hand-made roads. It needs a dump of the triangles of those roads, so run it only after you change them.

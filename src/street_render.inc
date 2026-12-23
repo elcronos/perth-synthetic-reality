@@ -332,9 +332,24 @@ Sign &busSign(int head, int model) {
             font.write(out, number, V{-1.02f, 2.575f, 0}, V{-1, 0, 0}, V{0, 1, 0}, .20f, ink, glow, 1, .62f);
             font.write(out, place, V{1.02f, 2.615f, 0}, V{-1, 0, 0}, V{0, 1, 0}, .125f, ink, glow, 0, 1.28f);
         }
-        // Follow the bowed board above the windscreen.
-        for (size_t i = from; i < out.size(); ++i)
-            out[i].z = street::build::busNose(plan, out[i].x, out[i].y, .012f).z;
+        // Follow the bowed board above the windscreen. It leans back towards the roof, so tall letters need bending too.
+        street::Mesh flat(out.begin() + long(from), out.end());
+        out.resize(from);
+        for (size_t i = 0; i + 5 < flat.size(); i += 6) {
+            constexpr int strips = 5;
+            const street::Vert &a = flat[i], &b = flat[i + 1], &c = flat[i + 2], &d = flat[i + 5]; // lower left, lower right, upper right, upper left
+            auto at = [&](bool right, int k) {
+                const street::Vert &p = right ? b : a, &q = right ? c : d;
+                const float t = float(k) / strips;
+                street::Vert v = p;
+                v.y += (q.y - p.y) * t; v.v += (q.v - p.v) * t;
+                v.z = street::build::busNose(plan, v.x, v.y, .012f).z;
+                return v;
+            };
+            for (int k = 0; k < strips; ++k)
+                for (auto [right, up] : {pair{false, 0}, {true, 0}, {true, 1}, {false, 0}, {true, 1}, {false, 1}})
+                    out.push_back(at(right, k + up));
+        }
         font.write(out, number, V{-1.252f, 2.16f, plan.doors[0][1] + 1.35f}, V{0, 0, 1}, V{0, 1, 0}, .13f, ink, glow, .5f, .8f);
     }
     if (model != street::Bendy)
@@ -361,7 +376,13 @@ void drawActors(id<MTLRenderCommandEncoder> enc, bool light, bool close) {
         [enc setVertexBytes:r.rig length:sizeof(r.rig) atIndex:3];
         int lod = light ? max(g.lod, 1) : g.lod;
         draw(r.mesh[lod], r.count[lod], g.first, g.count);
-        if (light || g.lod == 2)
+        if (light) { // the sun falls through the windows of the bus that is ridden, onto its seats
+            for (size_t i = g.first; i < g.first + g.count; ++i)
+                if (int(life->actors[i].paint.w) & street::Boarded)
+                    draw(r.cabin, r.cabins, i, 1);
+            continue;
+        }
+        if (g.lod == 2)
             continue;
         for (size_t i = g.first; i < g.first + g.count; ++i) {
             auto open = life->actors[i].open;

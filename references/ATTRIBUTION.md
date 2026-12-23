@@ -41,6 +41,15 @@ These informed the shape, the lights and the signs of the tunnel. The project in
 - [Northbridge Tunnel, Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Northbridge_Tunnel): the portals and the cuttings.
 - [Graham Farmer Freeway, Wikipedia](https://en.wikipedia.org/wiki/Graham_Farmer_Freeway): length, lanes, exits, speed limit and traffic.
 
+### London Court
+
+These informed the two fronts with their clocks, the passages, the order of the houses along the lane, the end walls, signs, lamps and awnings. The project includes none of the images. The names and trades of the shops are invented, and the carving is an original pattern.
+
+- [Perth London Court Walk 2026](https://www.youtube.com/watch?v=A-9Qvs5d6OE), Perth Life Attitude by Bruse
+- [Perth's Secret London Street](https://www.youtube.com/watch?v=NwEtwOtr3XY), Travel By Jonathan
+- [Perth City | London Court Street | 4K Walking Tour](https://www.youtube.com/watch?v=iVSxsEAdkJk), Scenic Australia
+- The photographs of London Court in the [list of street photographs](street-photos.json).
+
 ## The Bell Tower
 
 Dietmar Rabich / Wikimedia Commons / [“Perth (AU), The Bell Tower -- 2019 -- 0320-4”](https://commons.wikimedia.org/wiki/File:Perth_%28AU%29,_The_Bell_Tower_--_2019_--_0320-4.jpg) / [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)

@@ -25,6 +25,29 @@ struct Font {
         }
         return out;
     }
+    // The blackletter alphabet of London Court goes into the last rows of the sheet. Its letters stand at codes that
+    // Latin-1 leaves to control characters: gothic() turns ordinary text into them.
+    void addGothic(const Pack &pack) {
+        auto codes = pack.get<uint8_t>("codes"), cells = pack.get<uint8_t>("cells");
+        auto advance = pack.get<float>("advance");
+        for (size_t k = 0; k < codes.rows; ++k) {
+            size_t slot = 256 - codes.rows + k, x = slot % 16 * cell, y = slot / 16 * cell;
+            for (size_t j = 0; j < cell; ++j) memcpy(&pixels[(y + j) * size + x], cells[k] + j * cell, cell);
+            float a = advance[k][0], w = std::min(a + 6.f, cell - 6.f);
+            glyphs[codes[k][0]] = {(x + 1.f) / size, float(y) / size, (x + 1.f + w) / size, float(y + cell) / size, a, -3, w};
+        }
+    }
+    static std::string gothic(const std::string &s) {
+        static const char marks[] = "&'.-";
+        std::string out;
+        for (char c : s) {
+            if (c >= 'A' && c <= 'Z') out += char(c - 'A' + 1);
+            else if (c >= 'a' && c <= 'z') { out += char(0xc2); out += char(0x80 + c - 'a'); }
+            else if (const char *k = strchr(marks, c)) out += char(27 + (k - marks));
+            else out += c;
+        }
+        return out;
+    }
     // Width at a capital height of one.
     float measure(const std::string &s) const {
         float w = 0;
@@ -48,6 +71,24 @@ struct Font {
             }
             at += right * (g.advance * k * squeeze);
         }
+    }
+    // The hands of a street clock, which tell the time in the simulation. Here both stand at twelve and uv holds each
+    // point's place from the middle of the dial, seen from the front: the vertex shader turns them to the hour.
+    static constexpr float HourHand = -91, MinuteHand = -92; // written in place of a letter's glow
+    static void hands(Mesh &out, V centre, V n, float r, V colour) {
+        const V right{n.z, 0, -n.x}, up{0, 1, 0};
+        auto hand = [&](float code, std::initializer_list<P> shape, float proud) { // heights and half widths, from the tail to the tip
+            for (auto a = shape.begin(), b = a + 1; b != shape.end(); ++a, ++b) {
+                const P q[] = {{-a->y, a->x}, {a->y, a->x}, {b->y, b->x}, {-b->y, b->x}};
+                for (int k : {0, 1, 2, 0, 2, 3}) {
+                    P o = q[k] * r;
+                    V p = centre + right * o.x + up * o.y + n * proud;
+                    out.push_back({p.x, p.y, p.z, Text, n.x, n.y, n.z, code, o.x, o.y, 0, 0, colour.x, colour.y, colour.z, 0});
+                }
+            }
+        };
+        hand(HourHand, {P{-.14f, .034f}, P{.32f, .026f}, P{.38f, .066f}, P{.55f, .001f}}, 0);
+        hand(MinuteHand, {P{-.18f, .024f}, P{.62f, .016f}, P{.67f, .036f}, P{.86f, .001f}}, .006f);
     }
 };
 } // namespace street

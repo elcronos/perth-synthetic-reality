@@ -9,7 +9,7 @@ float3 hash32(float2 p){float3 q=fract(p.xyx*float3(.1031,.1030,.0973));q+=dot(q
 // Packed codes reach 2^24, where adding a half before truncating would round odd numbers up.
 int whole(float v){return int(v<8388608.?v+.5:v);}
 float edgeAA(float d,float w){return saturate(d/max(w,1.e-4f)+.5);}
-constant float layerMetres[24]={3.,3.,3.6,2.4,2.07,2.6,2.6,2.4,1.6,3.,2.4,2.24,1.92,1.92,2.,3.,2.4,3.,2.4,2.4,4.,4.,3.,3.};
+constant float layerMetres[28]={3.,3.,3.6,2.4,2.07,2.6,2.6,2.4,1.6,3.,2.4,2.24,1.92,1.92,2.,3.,2.4,3.,2.4,2.4,4.,4.,3.,3.,1.92,2.4,1.2,1.6};
 
 // Daylight -------------------------------------------------------------------------------------
 // The table holds clear-sky radiance by angle from the sun's azimuth and by elevation.
@@ -196,8 +196,8 @@ float3 room(float2 at,float2 size,float2 ray,float deep,float id,float style,flo
     float fall=exp(-t*.32);
     float3 glow=mix(float3(1.,.80,.56),float3(.96,.97,1.),step(.42,h.z))*mix(.7,1.25,h.x);
     // Room lights hardly show against the sun outside.
-    float3 light=day*(.10+.55*fall)+glow*lit*mix(.025,.085,night);
-    return c*light+lamp*glow*lit*mix(.22,.62,night);
+    float3 light=day*(.10+.55*fall)+glow*lit*mix(.025,.055,night);
+    return c*light+lamp*glow*lit*mix(.22,.44,night);
 }
 
 // Perth's bricks are browner than the picture of them, as measured on the photographs.
@@ -211,7 +211,7 @@ float3 roomGroup(float2 cell,float size,float often,float veiled,float seed,floa
     float2 g=floor(cell/size);
     float id=g.x*1.71+g.y*31.7+seed*2.3+N.x*17.+N.z*71.+(size-1.)*13.7;
     float h=hash11(id*1.31+5.),bl=hash11(id*2.17+1.),tone=hash32(float2(id,seed*3.7+1.3)).z;
-    if(size<1.5)return float3(step(h,often)*(.65+.5*hash11(id+9.)),step(bl,veiled),tone);
+    if(size<1.5){float w=hash11(id+9.);return float3(step(h,often)*(.28+1.05*w*w),step(bl,veiled),tone);} // most rooms are dim, a few bright
     float2 p=saturate(float2(often,veiled));
     return float3(saturate(p+(float2(h,bl)*2.-1.)*1.73*sqrt(p*(1.-p))/size)*float2(.9,1.),tone);
 }
@@ -374,7 +374,7 @@ Skin facade(float3 P,float3 N,float2 vuv,float4 wallData,float code,constant Fra
             float ri=floor((bi+p.x/bay)/cells),rw=bay*cells,rx=((bi+p.x/bay)/cells-ri)*rw;
             float rid=ri*1.71+fi*31.7+seed*2.3+N.x*17.+N.z*71.;
             float awake=hash11(rid*1.31+5.);
-            float on=step(awake,shop?.35+.6*evening:(evening*1.9+.12*step(.5,s6.w))*s6.w)*(.65+.5*hash11(rid+9.));
+            float glow=hash11(rid+9.),on=step(awake,shop?.35+.6*evening:(evening*1.9+.12*step(.5,s6.w))*s6.w*mix(1.,.72,night))*(shop?.65+.5*glow:.28+1.05*glow*glow);
             if(open){rw=60.;rx=uv.x-60.*floor(uv.x/60.);roomDeep=16.;on=.35;}
             float3 shine=irradiance(N,f)*sky;
             float3 dayIn=shine*1.5+sunWhite(f)*lit*sunHere*.11;
@@ -416,11 +416,11 @@ Skin facade(float3 P,float3 N,float2 vuv,float4 wallData,float code,constant Fra
         float F=s4.w+(1.-s4.w)*pow5(1.-saturate(dot(N,V)));
         float cells=curtain||ribbon?max(1.f,round(3.6/bay)):1.,ri=floor(bi/cells);
         float lod=max(log2(max(across/cells,upward)*2.4),0.f),size=exp2(floor(lod));
-        float often=(evening*1.9+.12*step(.5,s6.w))*s6.w;
+        float often=(evening*1.9+.12*step(.5,s6.w))*s6.w*mix(1.,.72,night);
         float3 near_=roomGroup(float2(ri,fi),size,often,s5.w,seed,N),group=mix(near_,roomGroup(float2(ri,fi),size*2.,often,s5.w,seed,N),fract(lod));
         Skin g=plainSkin(float3(0.),unit(N+T*(group.z-.5)*.03),.12);
         g.f0=s4.w;g.ao=mix(sky,1.,.55);
-        g.emit=(irradiance(N,f)*sky*(.10*s5.rgb+float3(.31,.30,.27)*(curtain?mix(s5.rgb,float3(1.),.08):float3(1.))*group.y)+mix(float3(1.,.78,.52),float3(.95,.97,1.),step(.42,group.z))*group.x*.62*mix(.014,.035,night))*(1.-F);
+        g.emit=(irradiance(N,f)*sky*(.10*s5.rgb+float3(.31,.30,.27)*(curtain?mix(s5.rgb,float3(1.),.08):float3(1.))*group.y)+mix(float3(1.,.78,.52),float3(.95,.97,1.),step(.42,group.z))*group.x*.62*mix(.014,.021,night))*(1.-F);
         Skin b=w;b.normal=N;
         out=blendSkin(out,blendSkin(b,g,share),blurry);
     }
@@ -522,6 +522,30 @@ Skin earth(float3 P,float3 N,int data,constant Frame &f,texture2d_array<float> c
     else if(k==8){m=layerAt(23,p,colour,detail);mul=float3(1.45,1.46,1.44);f0=.06;}
     else if(k==6){m=scattered(0,p,colour,detail,noises);mul=float3(1.2,1.18,1.15);}
     else if(k==9){m=scattered(0,p,colour,detail,noises);mul=float3(2.35,1.50,.92);} // brown exposed aggregate
+    else if(k==10){
+        // London Court: smooth concrete, cut every three metres, with cracks that have been filled.
+        m=scattered(1,p,colour,detail,noises);
+        float px=fwidth(p.x)+fwidth(p.y),n=noises.sample(tiled,p*.037+(noises.sample(tiled,p*.21).rg-.5)*.030).r;
+        float joint=min(abs(fract(q.x/3.02)-.5)*3.02,abs(q.y-.32));
+        float slope=max(length(float2(dfdx(n),dfdy(n)))/max(px*.7f,1.e-4f),.02f),crack=abs(n-.52)/slope;
+        float wear=noises.sample(tiled,float2(q.y*.23,q.x*.013)).g;
+        mul=float3(.60,.62,.64)*(.80+.24*broad.g+.20*fine.r)*(.86+.28*wear);
+        mul*=1.-.55*(1.-smoothstep(.004,.006+px,joint))*saturate(1.6-px*30.);
+        mul*=1.+.34*(1.-smoothstep(.002,.004+px,crack))*saturate(1.4-px*60.)*smoothstep(.45,.62,noises.sample(tiled,p*.019+.3).b);
+        m.d.z=mix(m.d.z,.42,.55+.35*wear);
+    }else if(k==11){
+        // Polished marble in bands of black and white across the passage.
+        float x=q.x/.92,w=clamp(fwidth(x),1.e-3f,4.f),a=x-w*.5,b=x+w*.5;
+        float pale=((.5*floor(b)+max(fract(b)-.5f,0.f))-(.5*floor(a)+max(fract(a)-.5f,0.f)))/w;
+        float vein=noises.sample(tiled,p*.47+fine.rg*.2).r,cloud=noises.sample(tiled,p*1.9).g;
+        float tile=min(abs(fract(q.y/.60)-.5)*.60,min(abs(fract(x*2.)-.5),.5)*.46);
+        m.c=mix(float3(.018,.018,.021)+.05*smoothstep(.58,.70,vein),float3(.66,.65,.62)*(.82+.24*cloud)*(1.-.30*smoothstep(.60,.72,vein)),pale);
+        m.c*=1.-.35*(1.-smoothstep(.002,.004+fwidth(q.y),tile))*saturate(1.3-fwidth(q.y)*40.);
+        // Every slab lies a little differently and none is quite flat, so the mirrored street breaks up from slab to slab.
+        float2 slab=float2(floor(q.y/.60),floor(x*2.)),lie=float2(hash21(slab),hash21(slab+17.3))-.5;
+        float2 ripple=noises.sample(tiled,p*.83).rg-.5,polish=(noises.sample(tiled,p*11.).rg-.5)*saturate(1.3-dist*.08);
+        m.d=float3(.5+lie*.012+ripple*.014+polish*.022,.15+.08*cloud);f0=.042;
+    }
     else{m=scattered(9,p,colour,detail,noises);mul=float3(.86,.78,.68);}
     float2 b=(m.d.xy*2.-1.)*saturate(1.5-dist*.022);
     Skin s=plainSkin(m.c*mul,unit(N+float3(b.x,0.,-b.y)),clamp(m.d.z,.05,1.));
@@ -542,12 +566,45 @@ Skin kerb(float3 P,float3 N,float2 uv,int data,texture2d_array<float> colour,tex
     return plainSkin(m.c*mul,N,m.d.z);
 }
 // Painted solids: street furniture, vehicles, roofs. The code holds a texture layer and a finish.
+// Panes set in lead: diamonds, upright panes or a stained window. c is what hangs behind them, uv the place in metres.
+Skin leaded(float3 P,float3 N,float2 uv,int pattern,float3 c,float night){
+    float2 size=pattern==0?float2(.112,.172):float2(.15,.21);
+    float2 q=pattern==0?float2(uv.x/size.x+uv.y/size.y,uv.x/size.x-uv.y/size.y):uv/size;
+    float2 slope=pattern==0?float2(length(1./size)):1./size;
+    float2 px=float2(length(float2(dfdx(q.x),dfdy(q.x))),length(float2(dfdx(q.y),dfdy(q.y))));
+    // Coverage of the lead within a pixel, and its share of the whole from afar.
+    float2 lead=float2(.0042)*slope,off=abs(fract(q+.5)-.5);
+    float2 line=mix(1.-smoothstep(lead-px*.5,lead+px*.5,off),2.*lead,smoothstep(.35,.9,px));
+    float bars=1.-(1.-line.x)*(1.-line.y),sharp=1.-smoothstep(.35,.9,max(px.x,px.y));
+    float3 h=hash32(floor(q)+floor(P.xz*.11)*7.3);
+    float3 T=unit(cross(float3(0.,1.,.001),N));
+    Skin s=plainSkin(c*(.82+.30*h.z)*mix(float3(1.),float3(.93,1.,.90),h.x),N,.03);
+    if(pattern==2){
+        float3 dye=h.x<.70?float3(.17,.15,.075):h.x<.86?float3(.13,.085,.04):h.x<.94?float3(.05,.08,.13):h.x<.97?float3(.16,.035,.03):float3(.08,.11,.05);
+        s.albedo=c*dye*(.7+.6*h.y);
+    }
+    s.f0=.055;s.normal=unit(N+(T*(h.x-.5)+float3(0.,h.y-.5,0.))*.055*sharp);
+    s.emit=(pattern==2?s.albedo*3.:s.albedo)*float3(1.,.66,.34)*night*.9;
+    s.albedo=mix(s.albedo,float3(.035),bars);s.f0=mix(s.f0,.04,bars);s.rough=mix(.03,.5,bars*sharp);s.emit*=1.-bars;
+    return s;
+}
+// Striped cotton. Between two stripes narrower than a pixel lies their average.
+Skin awning(float3 N,float2 uv,float night,texture2d<float> noises){
+    float x=uv.x/.168,w=clamp(fwidth(x),1.e-3f,4.f),a=x-w*.5,b=x+w*.5;
+    float pale=((.5*floor(b)+max(fract(b)-.5f,0.f))-(.5*floor(a)+max(fract(a)-.5f,0.f)))/w;
+    float worn=noises.sample(tiled,uv*.21).r;
+    Skin s=plainSkin(mix(float3(.030,.046,.125),float3(.76,.745,.70),pale)*(.84+.26*worn),N,.88);
+    s.normal=unit(N+unit(cross(float3(0.,1.,.001),N))*(noises.sample(tiled,uv*float2(.55,.12)).g-.5)*.35);
+    return s;
+}
 Skin solid(float3 P,float3 N,float2 uv,int data,float3 tint,constant Frame &f,texture2d_array<float> colour,
            texture2d_array<float> detail,texture2d<float> noises){
     int layer=data%32,finish=data/32;
     float3 c=tint*tint;float night=f.live.x<.5?f.forward.w:f.beam.w;
+    if(finish==14)return leaded(P,N,uv,layer,c,night);
+    if(finish==15)return awning(N,uv,night,noises);
     Skin s=plainSkin(c,N,.82);
-    if(layer<24){
+    if(layer<28){
         Texel m;
         if(layer==20){
             // Membrane roofs from the air: the picture gives way to its average, so it never shows a grid, and
@@ -570,6 +627,7 @@ Skin solid(float3 P,float3 N,float2 uv,int data,float3 tint,constant Frame &f,te
     else if(finish==4){s.rough=.03;s.f0=.08;s.albedo*=.25;}
     else if(finish==5)s.emit=c*mix(.55,9.,night);
     else if(finish==6)s.rough=.7;
+    else if(finish==16){s.emit=s.albedo*mix(.34,.42,night);s.albedo=float3(0.);s.rough=.03;s.f0=.055;} // seen through a shop window
     else if(finish==8){s.emit=c*mix(1.3,1.,night);s.albedo=float3(.02);s.rough=.2;}
     else if(finish==10||finish==12){s.emit=c*1.3*(finish==12?f.boreLight.y:1.);s.albedo=float3(.02);} // tubes of the tunnel
     else if(finish==13){s.emit=c*.26;s.albedo=float3(.02);s.rough=.25;} // its signs
@@ -603,6 +661,7 @@ float3 beamLobe(float3 L,float3 radiance,float3 n,float3 v,float3 diffuseColour,
 }
 // Kinds of surface on people that take light in their own way. Their clothes are kind 60.
 constant int Flesh=64,Hair=65,Eye=66;
+constant int Shown=67; // goods behind a shop window, which mirrors the street
 // Bare skin: light spreads under it before it leaves, red the farthest, which softens the edge of the shade.
 // A sheen of oil lies over a duller surface.
 float3 fleshLobe(float3 L,float3 radiance,float3 n,float3 v,float3 flat_,float3 f0,float rough){
@@ -702,6 +761,7 @@ Skin lens(float3 N,float2 uv,int data,constant float *state,constant Frame &f){
 Skin lettering(float3 N,float2 uv,float glow,float3 tint,constant Frame &f,texture2d<float> letters){
     constexpr sampler soft(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
     float a=letters.sample(soft,uv).r;
+    if(glow<-50.)return plainSkin(tint*tint,N,.35); // the hands of a clock are whole
     if(a<.5)pierce();
     float night=f.live.x<.5?f.forward.w:f.beam.w;
     Skin s=plainSkin(tint*tint,N,.5);
@@ -846,10 +906,12 @@ Posed actorPose(Vertex a,device const Actor &o,constant Rig &rig){
 }
 vertex float4 actorLight(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
                          device const Actor *actors [[buffer(1)]],constant Frame &f [[buffer(2)]],constant Rig &rig [[buffer(3)]]){
+    if(v[i].p.w==58.&&(int(actors[k].paint.w+.5)&128)!=0)return float4(0.); // the sun shines into the bus that is ridden
     return float4(sunCoord(actorPose(v[i],actors[k],rig).p,f),1);
 }
 vertex float4 actorNear(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *v [[buffer(0)]],
                         device const Actor *actors [[buffer(1)]],constant Frame &f [[buffer(2)]],constant Rig &rig [[buffer(3)]]){
+    if(v[i].p.w==58.&&(int(actors[k].paint.w+.5)&128)!=0)return float4(0.);
     return float4(nearSun(actorPose(v[i],actors[k],rig).p,f),1);
 }
 vertex Interpolants actorVertex(uint i [[vertex_id]],uint k [[instance_id]],device const Vertex *verts [[buffer(0)]],
@@ -872,6 +934,7 @@ vertex Interpolants actorVertex(uint i [[vertex_id]],uint k [[instance_id]],devi
         int which=int(a.c.w+.5);
         if(which==1)tint*=paint.xyz;
         else if(which==2)tint*=accent.xyz;
+        if((flags&128)!=0&&int(a.uv.z+.5)==13)o.wall=float4(-1000.,a.p.y,0.,0.); // inside a bus, at this height over the road
     }
     o.albedo=float4(tint,a.c.w);
     if(kind==58){
@@ -1074,8 +1137,8 @@ Bent bodyPose(Vertex a,Someone who,device const float4 *rows){
     }
     q*=fract(who.look.w)*2.;
     // Somebody who has fallen lies on their back.
-    float tilt=who.look.z*1.5,s=sin(tilt),c=cos(tilt);
-    q=float3(q.x,q.y*c-q.z*s+.14*who.look.z,q.y*s+q.z*c);n=float3(n.x,n.y*c-n.z*s,n.y*s+n.z*c);t=float3(t.x,t.y*c-t.z*s,t.y*s+t.z*c);
+    float fallen=max(who.look.z,0.f),tilt=fallen*1.5,s=sin(tilt),c=cos(tilt);
+    q=float3(q.x,q.y*c-q.z*s+.14*fallen,q.y*s+q.z*c);n=float3(n.x,n.y*c-n.z*s,n.y*s+n.z*c);t=float3(t.x,t.y*c-t.z*s,t.y*s+t.z*c);
     s=sin(who.was.w);c=cos(who.was.w);
     Bent r;
     r.before=who.was.xyz+float3(q.x*c-q.z*s,q.y,q.x*s+q.z*c);
@@ -1159,6 +1222,7 @@ vertex Body personVertex(uint i [[vertex_id]],uint k [[instance_id]],device cons
     float code=people[k].look.x,plain=step(1024.,code),slot=floor((code-1024.*plain)/64.),random=floor(people[k].look.w)/999.;
     Body o;
     o.pos=float4(screen,nearPlane(f),z);
+    if(people[k].look.z<-.5)sky*=.62; // in a bus less of the sky is to be seen
     o.away=d;o.before=w.before;o.normal=w.n;o.right=float4(w.right,a.p.y);o.uv=float3(a.uv.xy,sky/.98);
     o.who=float4(code-1024.*plain-64.*slot,plain>.5?.5:random,slot-1.,part);o.eyes=(1.+random)*(a.p.w<0.?-1.:1.);
     return o;
@@ -1292,6 +1356,34 @@ Cab cabOf(int model){
     else{c.half_=1.0;c.floor_=1.0;c.belt=1.45;c.roof=2.38;c.front=-3.9;c.back=-2.42;c.seat=-2.82;}
     return c;
 }
+// How far along a ray an ellipsoid lies, or -1.
+float ellipsoid(float3 p,float3 r,float3 c,float3 s){
+    float3 o=(p-c)/s,d=r/s;
+    float a=dot(d,d),b=dot(o,d),q=b*b-a*(dot(o,o)-1.);
+    return q<0.?-1.:(-b-sqrt(q))/a;
+}
+// Someone in a seat, facing forward, made of a few round shapes: their colour, and one where the ray meets them.
+float4 sitter(float3 p,float3 r,float3 head,float3 shirt,float3 skin,float3 hair,float3 light){
+    float best=1.e4;float3 c=float3(0.),n=float3(0.,1.,0.);
+    for(int i=0;i<7;i++){
+        // Chest, two arms, neck, head, hair, shoulders.
+        float side=i==1?-1.:1.;
+        float3 at=head+(i==0?float3(0.,-.40,.035):i<3?float3(side*.218,-.385,-.012):i==3?float3(0.,-.135,.018):i==4?float3(0.):i==5?float3(0.,.020,.016):float3(0.,-.232,.028));
+        float3 size=i==0?float3(.178,.235,.112):i<3?float3(.054,.175,.068):i==3?float3(.050,.085,.054):i==4?float3(.074,.112,.094):i==5?float3(.081,.106,.098):float3(.232,.078,.088);
+        float t=ellipsoid(p,r,at,size);
+        if(t<=0.||t>=best+(i==5?.012:0.))continue;
+        float3 q=p+r*t-head;
+        if(i==5&&q.y<.030+.55*(-.020-q.z)&&q.z<.012+.5*q.y)continue; // the hair leaves the face free
+        best=min(best,t);n=unit((p+r*t-at)/(size*size));
+        c=i<3||i==6?shirt:i<5?skin:hair;
+        if(i==4&&n.z<-.2){
+            float2 eye=float2(abs(q.x)-.030,(q.y-.012)*1.5);
+            c*=1.-.38*(1.-smoothstep(.006,.016,length(eye)));
+            c*=1.-.30*(1.-smoothstep(.004,.010,abs(q.y+.052)))*(1.-smoothstep(.018,.028,abs(q.x)));
+        }
+    }
+    return float4(c*light*(.50+.30*n.y+.28*abs(n.x)+.12*max(-n.z,0.f)),best<9.e3?1.:0.);
+}
 float3 carCabin(float3 p,float3 r,int model,float seed,bool driven,float3 inside,float3 outside){
     Cab b=cabOf(model);
     float3 lo=float3(-b.half_,b.floor_,b.front),hi=float3(b.half_,b.roof,b.back);
@@ -1312,9 +1404,9 @@ float3 carCabin(float3 p,float3 r,int model,float seed,bool driven,float3 inside
         float who=fract(seed*13.7+float(i)*.379);
         if(driven&&(i==0||who<(i==1?.34:.12))){
             float3 h=hash32(float2(seed*311.,float(i)*3.1)),shirt=mix(float3(dot(h,float3(.333))),h,.35)*.40+.03,skin=mix(float3(.36,.21,.14),float3(.10,.055,.035),fract(who*5.3));
-            float body=seatOcclusion(p,r,float3(side,b.belt-.06,row-.13),float3(.21,.27,.12));
-            float head=seatOcclusion(p,r,float3(side,b.belt+.29,row-.15),float3(.085,.125,.10));
-            c=mix(c,inside*shirt*.5,body);c=mix(c,inside*skin*.8,head);
+            float3 hair=mix(float3(.026,.018,.013),float3(.095,.058,.032),step(.55,fract(who*9.7)))*(fract(who*17.3)>.88?2.6:1.);
+            float4 someone=sitter(p,r,float3(side,b.belt+.29,row-.13),shirt*.55,skin*.9,hair,inside);
+            c=mix(c,someone.rgb,someone.a);
         }
     }
     return c;
@@ -1351,8 +1443,8 @@ float3 busCabin(float3 p,float3 r,float nose,float seed,bool lit,float3 inside,f
     float s=(-p.x)/(abs(r.x)<1.e-3?1.e-3:r.x);
     if(s>0.&&s<t){float3 a=p+r*s;float d=abs(fract((a.z-nose-1.95)/1.6+.5)-.5)*1.6;c=mix(c,light*float3(.75,.42,.03),1.-smoothstep(.016,.026,d));}
     // The driver sits high on the right, behind the windscreen.
-    float body=seatOcclusion(p,r,float3(.72,1.52,nose+1.15),float3(.25,.36,.17)),head=seatOcclusion(p,r,float3(.72,1.98,nose+1.10),float3(.09,.13,.11));
-    c=mix(c,light*float3(.05,.07,.11),body);c=mix(c,light*float3(.26,.16,.11),head);
+    float4 driver=sitter(p,r,float3(.72,1.92,nose+1.12),float3(.09,.12,.19),float3(.30,.18,.125),float3(.05,.035,.026),light);
+    c=mix(c,driver.rgb,driver.a);
     return c;
 }
 Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,Tube t,constant Frame &f){
@@ -1367,7 +1459,7 @@ Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,Tube t,constant Frame 
     s.f0=.05;
     float3 c;float tint=.80;
     if(model>=6){
-        c=busCabin(at,r,info.w,info.y,(flags&64)!=0,inside,outside,float3(1.,.95,.86)*mix(.30,.62,night));
+        c=busCabin(at,r,info.w,info.y,(flags&64)!=0,inside*mix(.24,1.,night),outside*mix(.62,1.,night),float3(1.,.95,.86)*mix(.30,.62,night));
         tint=model==6?.55:.75;
     }else{
         c=carCabin(at,r,model,info.y,(flags&32)!=0,inside,outside);

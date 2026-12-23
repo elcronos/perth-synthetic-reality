@@ -263,7 +263,98 @@ def build():
     m, d, i = bricks(2, 3, 5, 222, 0, 0)
     c = mix(flat((.25, .25, .25)), c, m)
     L.append(finish("panel", c, m, .38, 3.0, .006, .3))
+    # London Court --------------------------------------------------------------------------
+    # Wire-cut bricks in four colours, laid at random, with dark joints.
+    m, d, i = bricks(8, 26, 8, 231, .5, 1.2)
+    pick, tone = rng(232).random(i.max() + 1)[i], per(i, 233)
+    c = flat((.53, .325, .265))
+    for at, dye in ((.38, (.62, .415, .315)), (.58, (.31, .24, .23)), (.82, (.71, .58, .42))):
+        c = np.where((pick > at)[..., None], flat(dye), c)
+    cut = noise(.35, 234, 60, 500, (1, .12))
+    c = c * (1 + .09 * tone + .07 * cut + .06 * noise(.8, 235, 6, 300))[..., None]
+    c = mix(flat((.36, .325, .30)) * (1 + .06 * noise(.6, 236, 20, 400))[..., None], c, m)
+    L.append(finish("courtbrick", c, m * .85 + .16 * cut * m + .08 * tone * m, .84, 1.92, .010))
+    # Stucco thrown on and drawn out sideways with the trowel.
+    a, b = noise(1.6, 241, 4, 60, (1, .42)), noise(1.4, 242, 6, 80, (1, .6))
+    ridge = blur(np.exp(-(a * 1.9) ** 2) * smooth(-.7, .7, b), 1.5)
+    c = flat((.86, .845, .81)) * (1 + .020 * noise(1.4, 243, 1, 40) + .06 * (ridge - .3) + .02 * noise(.4, 246, 80, 500))[..., None]
+    c = mix(c, c * [.84, .82, .78], smooth(.9, 2.6, noise(1.2, 244, 2, 60, (1, .3))) * .4)
+    L.append(finish("roughcast", c, ridge + .07 * noise(.6, 245, 60, 480), .86, 2.4, .0068, .4))
+    h = foliage()
+    c = flat((.86, .845, .81)) * (.86 + .14 * smooth(.0, .55, h) + .015 * noise(1.0, 251, 4, 200))[..., None]
+    L.append(finish("carving", c, h + .02 * noise(.8, 252, 20, 300), .80, 1.2, .030, .55))
+    # Beams hewn with an adze, then painted.
+    d1, d2, i = cells(420, 261)
+    y, x = np.mgrid[0:N, 0:N].astype("f4")
+    dish = blur(np.clip(d1 / 52, 0, 1) ** 2 + .30 * per(i, 262), 5)
+    grain = noise(.7, 263, 6, 480, (.05, 1))
+    c = flat((.80, .785, .77)) * (1 + .03 * per(i, 264) + .045 * grain)[..., None]
+    L.append(finish("adzed", c, dish + .035 * grain, .60, 1.6, .0085, .45))
     return L
+
+
+def foliage():
+    """Height of a carved vine: scrolls that end in a flower, with lobed leaves along them."""
+    mask = np.zeros((N, N), "u1")
+    vein = np.zeros((N, N), "u1")
+    rise = np.zeros((N, N), "f4")
+    r = rng(271)
+    shifts = [(a * N, b * N) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+
+    def fill(points, height):
+        for s in shifts:
+            q = np.rint((points + s) * 16).astype("i4")
+            cv2.fillPoly(mask, [q], 255, cv2.LINE_AA, 4)
+            t = np.zeros((N, N), "u1")
+            cv2.fillPoly(t, [q], 1, cv2.LINE_8, 4)
+            np.maximum(rise, t * height, rise)
+
+    def line(points, w, target=mask, value=255):
+        for s in shifts:
+            cv2.polylines(target, [np.rint((points + s) * 16).astype("i4")], False, value, w, cv2.LINE_AA, 4)
+
+    def leaf(at, way, size, height=.75):
+        u = np.array([np.cos(way), np.sin(way)])
+        v = np.array([-u[1], u[0]])
+        t = np.linspace(0, np.pi, 40)
+        lobes = 1 + .30 * np.cos(t * 7)
+        side = np.sin(t) ** .8 * .42 * lobes
+        along = (1 - np.cos(t)) / 2
+        half = at + size * (along[:, None] * u + side[:, None] * v)
+        other = at + size * (along[:, None] * u - side[:, None] * v)
+        fill(np.vstack([half, other[::-1]]), height)
+        line(np.array([at + u * size * .08, at + u * size * .9]), 4, vein)
+        for k in (.3, .5, .7):
+            for s in (-1, 1):
+                line(np.array([at + u * size * (k - .12), at + u * size * (k + .06) + v * s * size * .24]), 3, vein)
+
+    step = N / 4
+    for j in range(4):
+        for i in range(4):
+            c = np.array([(i + .5) * step, (j + .5) * step]) + r.normal(0, 7, 2)
+            turn = 1 if (i + j) % 2 else -1
+            a0 = (i * 1.7 + j * 2.3) % (2 * np.pi)
+            t = np.linspace(0, 2.1 * 2 * np.pi, 120)
+            rad = step * (.64 - .50 * (t / t[-1]) ** .85)
+            path = c + np.c_[np.cos(a0 + turn * t), np.sin(a0 + turn * t)] * rad[:, None]
+            line(path, 13)
+            for k in range(6, 86, 11):
+                way = np.arctan2(*(path[k + 1] - path[k])[::-1]) + turn * (.95 if (k // 11) % 2 else -.85)
+                leaf(path[k], way, step * (.30 - .0016 * k), .72 + .1 * r.random())
+            for k in range(6):  # petals
+                b = a0 + k * np.pi / 3
+                e = np.linspace(0, 2 * np.pi, 22)
+                p = np.c_[np.cos(e) * step * .078, np.sin(e) * step * .058]
+                p = p @ np.array([[np.cos(b), np.sin(b)], [-np.sin(b), np.cos(b)]]) + c + step * .085 * np.array([np.cos(b), np.sin(b)])
+                fill(p, .95)
+                line(np.array([c, c + step * .15 * np.array([np.cos(b + np.pi / 6), np.sin(b + np.pi / 6)])]), 5, vein)
+            e = np.linspace(0, 2 * np.pi, 22)
+            fill(c + step * .042 * np.c_[np.cos(e), np.sin(e)], 1.25)
+    big = np.tile(mask, (3, 3))
+    d = cv2.distanceTransform((big > 127).astype("u1"), cv2.DIST_L2, 5)[N:2 * N, N:2 * N]
+    puff = np.sqrt(np.clip(d / 13, 0, 1))
+    cut = blur((np.tile(vein, (3, 3))[N:2 * N, N:2 * N] / 255).astype("f4"), 1.4)
+    return blur((puff * np.maximum(rise, .62) * (1 - .45 * np.clip(cut * 1.6, 0, 1))).astype("f4"), 1.1)
 
 
 if __name__ == "__main__":

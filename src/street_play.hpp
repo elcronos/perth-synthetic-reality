@@ -368,7 +368,7 @@ class Play {
     // The player's own figure.
     void embody(float dt) {
         Person &q = life.self;
-        q.figure = 12;
+        q.figure = Figures::player;
         q.p = me.p;
         q.yaw = me.facing;
         q.idle = Figures::Breathe;

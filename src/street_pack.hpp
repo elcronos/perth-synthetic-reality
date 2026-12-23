@@ -97,9 +97,10 @@ enum Kind { Wall = 50, Solid = 51, Earth = 52, Kerb = 53, Paint = 54, Leaf = 55,
 enum Layer {
     Asphalt, Concrete, Slab, Granite, BrickPave, Lawn, DryGrass, Litter, Mulch, Sand, Ballast, Timber,
     Brick, CreamBrick, Limestone, Render, Ashlar, Precast, Corrugated, RoofTile, Roofing, Rock, RedPath, Panel,
+    CourtBrick, Roughcast, Carving, Adzed, // London Court
     Bare = 31
 };
-enum Finish { Matte, Satin, Metal, Chrome, GlassFinish, Lamp, LeafFinish, WaterFinish, Screen };
+enum Finish { Matte, Satin, Metal, Chrome, GlassFinish, Lamp, LeafFinish, WaterFinish, Screen, Leaded = 14, Awning, Shown };
 inline float code(int layer, int finish) { return float(layer + 32 * finish); }
 
 // Half precision floats, which every GPU can filter. Not all can filter 32-bit ones.

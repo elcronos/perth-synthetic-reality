@@ -1,5 +1,6 @@
 #pragma once
 #include "street_buildings.hpp"
+#include "street_court.hpp"
 #include "street_landmarks.hpp"
 #include "street_furniture.hpp"
 #include "street_sky.hpp"
@@ -267,15 +268,18 @@ struct Scene {
         for (auto &s : shops) by[size_t(s.building)].push_back(&s);
         for (size_t i = 0; i < buildings.size(); ++i) {
             const Building &b = buildings[i];
-            if (!b.kept && !b.custom) city.add(b, by[i]);
+            if (!b.kept && !b.custom && !Court::owns(b.id)) city.add(b, by[i]);
             if (b.use == Canopy) continue;
             for (auto &r : b.rings)
                 for (size_t k = 0; k < r.size(); ++k)
                     obstacles.walls.push_back({r[k], r[(k + 1) % r.size()], b.low > 2.4f ? b.datum + b.low : b.base - 2, b.top});
         }
         Landmarks landmarks(ground, buildings, font, solid, fine);
+        Court court(ground, font, solid, fine);
         obstacles.walls.insert(obstacles.walls.end(), landmarks.rails.begin(), landmarks.rails.end());
+        obstacles.walls.insert(obstacles.walls.end(), court.rails.begin(), court.rails.end());
         obstacles.posts.insert(obstacles.posts.end(), landmarks.posts.begin(), landmarks.posts.end());
+        obstacles.posts.insert(obstacles.posts.end(), court.posts.begin(), court.posts.end());
         extras.markings(marks, skip);
         extras.streetLights(marks, lit, skip);
         // Barrack Street keeps its hand-made posts on the foreshore. They follow the same plan.
@@ -284,6 +288,7 @@ struct Scene {
         lights = std::move(city.lights);
         lights.insert(lights.end(), extras.lights.begin(), extras.lights.end());
         lights.insert(lights.end(), landmarks.lights.begin(), landmarks.lights.end());
+        lights.insert(lights.end(), court.lights.begin(), court.lights.end());
         lights.insert(lights.end(), cuttings.begin(), cuttings.end());
         for (P p : known) obstacles.posts.push_back({p, .16f, -5, 60, 0});
         obstacles.finish(ground.x0, ground.z0, ground.x1, ground.z1);

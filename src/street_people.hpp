@@ -8,6 +8,7 @@ namespace street {
 // streets/people.py. Clips hold world rotations for each joint, so any figure can play any of them.
 struct Figures {
     static constexpr int joints = 26, clips = 12;
+    static constexpr int player = 12; // the look of the person that the player walks around as
     enum Clip { Walk, Walk2, Brisk, Run, Breathe, Waiting, LookAround, Text_, Talk, Talk2, Sit, Phone };
     struct Loop { int first, count; float speed, rate; };
     struct Figure { int range[3][2]; bool woman, uniform; std::string name; V place[joints]; Quat bind[joints]; };
@@ -240,8 +241,8 @@ class Crowd {
         }
     }
     int figureFor(const Edge *e, P where) {
-        // Nobody should meet their double.
-        uint64_t near = 0;
+        // Nobody should meet their double, least of all the player.
+        uint64_t near = uint64_t(1) << Figures::player;
         for (auto &q : people) if (q->figure >= 0 && simd_distance_squared(P{q->p.x, q->p.z}, where) < 18 * 18) near |= uint64_t(1) << q->figure;
         for (int tries = 0;; ++tries) {
             int i = dice.below(int(figures.figures.size()));

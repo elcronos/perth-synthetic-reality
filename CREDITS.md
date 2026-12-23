@@ -36,7 +36,8 @@ The files in [`streets/`](streets/README.md) drive the live aerial and street mo
 - **Traffic volumes.** Weekday counts from the [Metropolitan Traffic Digest](https://www.mainroads.wa.gov.au) © Main Roads Western Australia, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), assigned to streets and spread over the day by this project.
 - **People.** Avatars and motion from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), © 2020 Microsoft, [MIT licence](streets/LICENSE-Rocketbox.txt). Meshes and clips were reduced and the textures repacked.
 - **Materials.** Asphalt and lawn start from the Poly Haven CC0 scans listed above. The other materials, the trees, the vehicles and the sounds are synthesised by the code in this repository.
-- **Photographs.** [479 Wikimedia Commons photographs](references/street-photos.json) of Perth's streets, buildings, buses and parks guided shapes, colours and proportions. None of them is included in the project.
+- **Lettering.** The signs of London Court are set in [Manufacturing Consent](https://github.com/googlefonts/manufacturing-consent-font), © 2019 The Manufacturing Consent Project Authors, under the [SIL Open Font License 1.1](streets/LICENSE-ManufacturingConsent.txt). `blackletter.gz` holds pictures of its letters.
+- **Photographs.** [479 Wikimedia Commons photographs](references/street-photos.json) of Perth's streets, buildings, buses and parks guided shapes, colours and proportions. None of them is included in the project, nor is any frame of the [videos](references/ATTRIBUTION.md#london-court) that show London Court. The shop names there are invented.
 
 ## Film and still credits
 

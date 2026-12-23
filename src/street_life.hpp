@@ -232,7 +232,7 @@ class Life {
         if (seatedOn != ridden) {
             seatedOn = ridden;
             aboard.clear();
-            Dice d(uint32_t(ridden) * 7919u + 3u);
+            Dice d(uint32_t(a->trip + 1) * 7919u + 3u); // each departure has its own passengers
             // Fuller at the peaks, thinner late at night.
             float hour = day / 3600, full = std::clamp(.12f + .55f * std::max(expf(-powf((hour - 8.1f) / 1.3f, 2)), expf(-powf((hour - 17.1f) / 1.6f, 2))) + (hour > 6 && hour < 20 ? .16f : 0), .06f, .72f);
             auto put = [&](V at, bool back, int figure) {
@@ -243,6 +243,7 @@ class Life {
                 r.who.idleAt = d() * 60;
                 r.who.seed = d();
                 r.who.height = figures.figures[size_t(figure)].woman ? .97f : 1;
+                r.who.lean = -1; // tells the shader that this one sits inside
                 aboard.push_back(r);
             };
             put(build::busDriver(kind), false, 14 + d.below(8));
@@ -309,7 +310,7 @@ class Life {
             it.board = board;
             it.own = own;
             it.a = actor(v, paint, accent, seed, flags, open);
-            auto &was = drawn[type == Trailer ? -v.id - 1 : v.id];
+            auto &was = drawn[v.id]; // the back half of an articulated bus has the number of the front, below zero
             bool jump = simd_distance(was.first.xyz, it.a.place.xyz) > 8;
             it.a.was = jump ? it.a.place : was.first;
             it.a.wasTurn = jump ? it.a.turn : was.second;
@@ -345,7 +346,7 @@ class Life {
             if (a->type >= BusClass) {
                 f |= lit ? CabinOn : 0;
                 paint = V{.70f, .72f, .745f};
-                accent = V{.05f, .60f, .33f};
+                accent = V{.05f, .53f, .30f};
                 if (a->paint) { paint = V{float(a->paint >> 16 & 255), float(a->paint >> 8 & 255), float(a->paint & 255)} / 255; accent = V{.93f, .93f, .93f}; }
                 if (a->id == ridden) f |= Boarded;
                 board = transit.empty;

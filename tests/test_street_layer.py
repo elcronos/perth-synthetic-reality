@@ -170,6 +170,16 @@ def test_tunnel_is_whole_and_wide_enough():
         assert step.min() > 0 and step.max() < 7.5 and (rise / step).max() < 0.11
 
 
+def test_blackletter_signs():
+    pack = load("blackletter")
+    codes = pack["codes"].ravel()
+    # Capitals, small letters and four marks, at codes that no other sign uses.
+    assert len(codes) == len(set(codes.tolist())) == 56
+    assert all(1 <= c <= 30 or 128 <= c < 160 for c in codes)
+    assert pack["cells"].shape == (56, 64 * 64) and (pack["cells"].max(1) == 255).all()
+    assert (pack["advance"] > 5).all() and (pack["advance"] < 64).all()
+
+
 def test_people_and_textures():
     people = load("people")
     assert people["vert"].shape[1] == 24 and len(people["clip"]) == 24
@@ -191,7 +201,7 @@ def test_people_and_textures():
                 continue
             with Image.open(io.BytesIO(blob[a:b])) as image:
                 assert image.size == expected[i % len(expected)]
-    for name, layers in (("surface-colour", 24), ("surface-detail", 24), ("leaves-colour", 38), ("leaves-cut", 38)):
+    for name, layers in (("surface-colour", 28), ("surface-detail", 28), ("leaves-colour", 38), ("leaves-cut", 38)):
         with Image.open(STREETS / f"{name}.jpg") as image:
             assert image.size == (512, 512 * layers)
 

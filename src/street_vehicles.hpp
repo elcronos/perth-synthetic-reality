@@ -478,6 +478,48 @@ inline Mesh truck() {
     return out;
 }
 
+// A round bar bent through some points, with round shading along its curves.
+inline void bent(Builder &m, const std::vector<V> &way, float r, bool closed = false, int sides = 9) {
+    const int n = int(way.size());
+    auto at = [&](int i) { return way[size_t(closed ? (i + n) % n : std::clamp(i, 0, n - 1))]; };
+    std::vector<V> side(way.size()), up(way.size());
+    for (int i = 0; i < n; ++i) {
+        const V t = simd_normalize(at(i + 1) - at(i - 1));
+        V a = i ? side[size_t(i) - 1] : simd_normalize(simd_cross(t, fabsf(t.y) > .9f ? V{1, 0, 0} : V{0, 1, 0}));
+        side[size_t(i)] = a = simd_normalize(a - t * simd_dot(a, t));
+        up[size_t(i)] = simd_cross(t, a);
+    }
+    for (int i = 0; i + (closed ? 0 : 1) < n; ++i)
+        for (int j = 0; j < sides; ++j) {
+            const size_t p = size_t(i), q = size_t((i + 1) % n);
+            auto out = [&](size_t k, int e) { float a = e * 2 * pi / sides; return side[k] * cosf(a) + up[k] * sinf(a); };
+            const V na = out(p, j), nb = out(p, j + 1), nc = out(q, j + 1), nd = out(q, j);
+            m.vertex(way[p] + na * r, na, 0, 0); m.vertex(way[p] + nb * r, nb, 0, 0); m.vertex(way[q] + nc * r, nc, 0, 0);
+            m.vertex(way[p] + na * r, na, 0, 0); m.vertex(way[q] + nc * r, nc, 0, 0); m.vertex(way[q] + nd * r, nd, 0, 0);
+        }
+    if (closed) return;
+    for (bool last : {false, true})
+        for (int j = 0; j < sides; ++j) {
+            const size_t k = last ? way.size() - 1 : 0;
+            const V t = simd_normalize(last ? at(n - 1) - at(n - 2) : at(0) - at(1));
+            auto rim = [&](int e) { float a = e * 2 * pi / sides; return way[k] + (side[k] * cosf(a) + up[k] * sinf(a)) * r; };
+            m.vertex(way[k], t, 0, 0); m.vertex(rim(last ? j : j + 1), t, 0, 0); m.vertex(rim(last ? j + 1 : j), t, 0, 0);
+        }
+}
+// More points along a smooth curve through the given ones.
+inline std::vector<V> smoothed(const std::vector<V> &q, int each = 5) {
+    std::vector<V> out;
+    auto at = [&](int i) { return q[size_t(std::clamp(i, 0, int(q.size()) - 1))]; };
+    for (int i = 0; i + 1 < int(q.size()); ++i)
+        for (int k = 0; k < each; ++k) {
+            const float t = float(k) / each;
+            const V a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+            out.push_back((b * 2.f + (c - a) * t + (a * 2.f - b * 5.f + c * 4.f - d) * (t * t) + (b * 3.f - a - c * 3.f + d) * (t * t * t)) * .5f);
+        }
+    out.push_back(q.back());
+    return out;
+}
+
 // City buses. kind 0: rigid 12.5 m; 1: the front half of an articulated bus; 2: its back half.
 // Silver with a coloured waistband, after the fleet in Perth's streets but without its marks.
 struct BusPlan { float nose, tail, front, rear; std::vector<std::array<float, 2>> doors; };
@@ -598,15 +640,46 @@ inline Mesh bus(int kind, Mesh &cabin) {
         q.paint(silver * .55f, Satin);
         for (float z : posts) if (z < plan.tail - 1) q.box(s * (half + .001f), .46f, z, .006f, .60f, .008f); // panel gaps
         if (nosed) {
-            float x0 = s * .80f, x1 = s * 1.13f, lo = std::min(x0, x1), hi = std::max(x0, x1);
             auto on = [&](float x, float y, float proud) { return busNose(plan, x, y, proud); };
-            q.paint(black, Satin);
-            for (int k = 0; k < 4; ++k) {
-                float a = hi + (lo - hi) * k / 4, c = hi + (lo - hi) * (k + 1) / 4;
-                q.quad(on(a, .80f, .012f), on(c, .80f, .012f), on(c, 1.0f, .012f), on(a, 1.0f, .012f));
-                bulbs(out, on(a, .83f, .018f), on(c, .83f, .018f), on(c, .93f, .018f), on(a, .93f, .018f), HeadLamp, 3);
-                bulbs(out, on(a, .95f, .018f), on(c, .95f, .018f), on(c, .985f, .018f), on(a, .985f, .018f), s > 0 ? RightFront : LeftFront, 1);
+            // From the viewer's left to right the front runs from +x to -x.
+            auto strip = [&](float a, float c, float y0, float y1, float proud, int pieces) {
+                const float hi = std::max(a, c), lo = std::min(a, c);
+                for (int k = 0; k < pieces; ++k) {
+                    float u = hi + (lo - hi) * k / pieces, v = hi + (lo - hi) * (k + 1) / pieces;
+                    q.quad(on(u, y0, proud), on(v, y0, proud), on(v, y1, proud), on(u, y1, proud));
+                }
+            };
+            auto ring = [&](float x, float y, float r0, float r1, float proud) {
+                constexpr int n = 18;
+                for (int k = 0; k < n; ++k) {
+                    float u = k * 2 * pi / n, v = (k + 1) * 2 * pi / n;
+                    q.quad(on(x + cosf(v) * r0, y + sinf(v) * r0, proud), on(x + cosf(u) * r0, y + sinf(u) * r0, proud), on(x + cosf(u) * r1, y + sinf(u) * r1, proud), on(x + cosf(v) * r1, y + sinf(v) * r1, proud));
+                }
+            };
+            // Two round lamps in a dark housing, with a strip for the indicator over them.
+            q.paint(black * .8f, GlassFinish); strip(s * .76f, s * 1.17f, .76f, 1.03f, .010f, 5);
+            for (float x : {s * .875f, s * 1.045f}) {
+                q.paint(V{.42f, .43f, .45f}, Metal); ring(x, .875f, .080f, .070f, .020f);
+                q.paint(V{.16f, .165f, .17f}, Metal); ring(x, .875f, .070f, .034f, .015f);
+                constexpr int n = 14;
+                const V c = on(x, .875f, .017f);
+                for (int k = 0; k < n; ++k) {
+                    float u = k * 2 * pi / n, v = (k + 1) * 2 * pi / n;
+                    V a = on(x + cosf(v) * .036f, .875f + sinf(v) * .036f, .017f), b = on(x + cosf(u) * .036f, .875f + sinf(u) * .036f, .017f);
+                    out.push_back({c.x, c.y, c.z, Bulb, 0, 0, -1, float(HeadLamp), 0, 3, float(Shell), 0, .9f, .92f, .95f, 0});
+                    for (V p : {a, b}) out.push_back({p.x, p.y, p.z, Bulb, 0, 0, -1, float(HeadLamp), 0, 3, float(Shell), 0, .9f, .92f, .95f, 0});
+                }
             }
+            for (int k = 0; k < 5; ++k) {
+                float a = s > 0 ? 1.14f - .072f * k : -.79f - .072f * k, c = a - .062f;
+                bulbs(out, on(a, .978f, .018f), on(c, .978f, .018f), on(c, 1.004f, .018f), on(a, 1.004f, .018f), s > 0 ? RightFront : LeftFront, 1);
+            }
+            // The bumper is a part of its own, with a dark opening low down.
+            q.paint(black, Satin);
+            strip(0, s * 1.20f, .700f, .708f, .004f, 7);
+            strip(s * .744f, s * .752f, .40f, .84f, .004f, 1);
+            strip(0, s * .62f, .400f, .470f, .005f, 4);
+            strip(0, s * 1.16f, 1.196f, 1.206f, .006f, 7);
             // Wipers and the long mirror arms.
             q.paint(black, Satin);
             q.tube({s * .25f, 1.22f, plan.nose - .10f}, {s * .72f, 1.90f, plan.nose - .02f}, .012f, .008f, 5);
@@ -676,7 +749,15 @@ inline Mesh bus(int kind, Mesh &cabin) {
             if (s > 0) c.quad({1.19f, y0, a}, {1.19f, y0, b}, {1.19f, y1, b}, {1.19f, y1, a});
             else c.quad({-1.19f, y0, b}, {-1.19f, y0, a}, {-1.19f, y1, a}, {-1.19f, y1, b});
         };
+        auto ledge = [&](float a, float b) { // a rubber sill closes the gap to the glass
+            c.paint(V{.10f, .105f, .11f}, Satin);
+            const V p[] = {{s * 1.188f, waist - .004f, a}, {s * 1.188f, waist - .004f, b}, {s * 1.243f, 1.280f, b}, {s * 1.243f, 1.280f, a}};
+            if (s > 0) c.quad(p[0], p[1], p[2], p[3]);
+            else c.quad(p[1], p[0], p[3], p[2]);
+        };
         float from = z0;
+        if (s > 0) ledge(z0, z1);
+        else { float at = z0; for (auto &d : plan.doors) { if (d[0] > at) ledge(at, d[0]); at = std::max(at, d[1]); } ledge(at, z1); }
         if (s < 0) for (auto &d : plan.doors) { if (d[0] > from) wall(from, d[0], low, waist); from = std::max(from, d[1]); }
         wall(from, z1, low, waist);
         wall(z0, z1, glassTop - .04f, 2.46f);
@@ -696,11 +777,43 @@ inline Mesh bus(int kind, Mesh &cabin) {
         c.paint(shellColour, Satin).box(x, y + .28f, z, .80f, .10f, .44f);
         c.box(x, low, z + .05f, .10f, y + .28f - low, .30f);
         c.paint(cloth, Matte).box(x, y + .38f, z, .76f, .07f, .42f);
-        for (float e : {-.195f, .195f}) {
-            c.paint(cloth, Matte).box(x + e, y + .45f, z + .205f, .355f, .56f, .05f);
-            c.paint(shellColour, Satin).box(x + e, y + .30f, z + .245f, .375f, .74f, .035f);
+        // A back with round shoulders that leans a little and is hollowed for whoever sits in it.
+        auto back = [&](float cx, float w, float y0, float y1, float zf, float zb, float hollow) { // front at zf, back at zb
+            constexpr int across = 14, up = 10;
+            auto edge = [&](float u) { float e = std::max(0.f, (fabsf(u) - .52f) / .48f); return y1 - .11f * (1 - sqrtf(std::max(0.f, 1 - e * e))); };
+            auto at = [&](int i, int j, bool front) {
+                float u = 2.f * i / across - 1, t = float(j) / up, yy = y0 + (edge(u) - y0) * t;
+                return V{cx + u * w / 2, yy, (front ? zf + hollow * (1 - u * u) * sinf(t * pi) : zb + hollow * .45f * (1 - u * u) * sinf(t * pi)) + .10f * (yy - y0) * (yy - y0)};
+            };
+            auto facing = [&](int i, int j, bool front) {
+                V du = at(std::min(i + 1, across), j, front) - at(std::max(i - 1, 0), j, front), dv = at(i, std::min(j + 1, up), front) - at(i, std::max(j - 1, 0), front), n = simd_normalize(simd_cross(du, dv));
+                // Rounded towards the rim, as moulded plastic is.
+                const float u = 2.f * i / across - 1, t = float(j) / up;
+                return simd_normalize((front ? -n : n) + V{powf(fabsf(u), 7) * copysignf(.8f, u), powf(t, 9) * .8f, 0});
+            };
+            auto put = [&](int i, int j, bool front) { c.vertex(at(i, j, front), facing(i, j, front), float(i) / across, float(j) / up); };
+            for (int i = 0; i < across; ++i) for (int j = 0; j < up; ++j) {
+                for (auto [p, q] : {std::pair{1, 0}, {0, 0}, {0, 1}, {1, 0}, {0, 1}, {1, 1}}) put(i + p, j + q, true);
+                for (auto [p, q] : {std::pair{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}}) put(i + p, j + q, false);
+            }
+            for (int i = 0; i < across; ++i) c.quad(at(i, up, false), at(i + 1, up, false), at(i + 1, up, true), at(i, up, true));
+            for (int j = 0; j < up; ++j) {
+                c.quad(at(0, j, true), at(0, j, false), at(0, j + 1, false), at(0, j + 1, true));
+                c.quad(at(across, j, false), at(across, j, true), at(across, j + 1, true), at(across, j + 1, false));
+            }
+        };
+        for (float e : {-.198f, .198f}) {
+            c.paint(cloth, Matte); back(x + e, .34f, y + .44f, y + 1.00f, z + .175f, z + .225f, .022f);
+            c.paint(V{.42f, .60f, .20f}, Matte); // lines woven into the cloth
+            for (float o : {-.085f, .085f}) for (int j = 0; j < 6; ++j) { float a = y + .50f + j * .07f, t = (a - y - .44f) / .56f, zz = z + .173f + .022f * (1 - .25f) * sinf(t * pi) + .10f * (a - y - .44f) * (a - y - .44f); c.quad({x + e + o + .008f, a, zz}, {x + e + o - .008f, a, zz}, {x + e + o - .008f, a + .05f, zz + .002f}, {x + e + o + .008f, a + .05f, zz + .002f}); }
+            c.paint(shellColour, Satin); back(x + e, .375f, y + .30f, y + 1.03f, z + .222f, z + .250f, .024f);
         }
-        c.paint(V{.80f, .82f, .83f}, Metal).tube({x - .30f, y + 1.045f, z + .235f}, {x + .30f, y + 1.045f, z + .235f}, .013f, .013f, 6);
+        // A handle on the corner by the aisle.
+        const float hand = x - copysignf(.36f, x), hz = z + .30f;
+        c.paint(V{.93f, .70f, .08f}, Satin);
+        std::vector<V> grip;
+        for (P q : {P{.155f, .985f}, P{.125f, 1.030f}, P{.070f, 1.072f}, P{.010f, 1.082f}, P{-.030f, 1.050f}, P{-.040f, .985f}, P{-.040f, .900f}}) grip.push_back(V{hand + copysignf(1.f, x) * q.x, y + q.y, hz});
+        bent(c, smoothed(grip), .0125f);
     }
     c.paint(yellow, Satin);
     int k = 0;
@@ -712,9 +825,13 @@ inline Mesh bus(int kind, Mesh &cabin) {
     for (float x : {-.42f, .42f}) {
         c.paint(yellow, Satin).tube({x, 2.05f, z0 + .9f}, {x, 2.05f, z1 - .1f}, .015f, .015f, 6);
         c.paint(shellColour, Matte);
-        for (float z = z0 + 1.9f; z < z1 - .3f; z += .8f) { // straps
-            c.box(x, 1.86f, z, .012f, .19f, .03f);
-            c.box(x, 1.80f, z, .02f, .06f, .11f);
+        for (float z = z0 + 1.9f; z < z1 - .3f; z += .8f) { // straps: webbing over the rail, with a ring to hold
+            const float lean = .02f * sinf(z * 7);
+            c.paint(V{.13f, .135f, .14f}, Matte).box(x, 1.905f, z, .005f, .16f, .026f);
+            c.paint(V{.93f, .70f, .08f}, Satin);
+            std::vector<V> ring;
+            for (int k = 0; k < 28; ++k) { float a = k * 2 * pi / 28; ring.push_back(V{x + lean * (1 - cosf(a)) * .5f, 1.853f + .056f * cosf(a), z + .052f * sinf(a)}); }
+            bent(c, ring, .0080f, true);
         }
     }
     for (auto &d : plan.doors) c.paint(yellow, Satin).box(-1.18f, low - .004f, (d[0] + d[1]) / 2, .06f, .012f, d[1] - d[0]);

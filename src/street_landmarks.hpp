@@ -46,7 +46,6 @@ class Landmarks {
         concertHall();
         museum();
         barracksArch();
-        londonCourt();
         oldMill();
         cactus();
         walkway();
@@ -216,7 +215,7 @@ class Landmarks {
     static void urn(Builder &m, float x, float z, float y, float r, V colour) {
         coat(m, colour, Matte, Render).lathe(x, z, {P{r * .8f, y}, P{r * .35f, y + r * .5f}, P{r, y + r * 1.6f}, P{r * .85f, y + r * 2.2f}, P{r * .3f, y + r * 2.7f}, P{0, y + r * 3.4f}}, 10);
     }
-    static void clock(Builder &m, int side, float along, float y, float r, float off, V rim, V face, V hand) {
+    void clock(Builder &m, int side, float along, float y, float r, float off, V rim, V face, V hand) {
         V n = facing(side), q = rightward(side), up{0, 1, 0}, c = n * off + q * along + up * y;
         disc(m, side, along, y, r * 1.14f, off + .02f, rim);
         disc(m, side, along, y, r, off + .035f, face, Satin);
@@ -226,8 +225,7 @@ class Landmarks {
             m.quad(c + n * proud + d * from - s * w, c + n * proud + d * from + s * w, c + n * proud + d * to + s * w, c + n * proud + d * to - s * w);
         };
         for (int k = 0; k < 12; ++k) bar(k * pi / 6, r * .72f, r * .94f, r * (k % 3 ? .035f : .06f), .045f);
-        bar(10.2f * pi / 6, -r * .1f, r * .52f, r * .045f, .05f);
-        bar(2.4f * pi / 6, -r * .12f, r * .80f, r * .03f, .055f);
+        Font::hands(small, m.world(c + n * .05f), m.turn(n), r, V{sqrtf(hand.x), sqrtf(hand.y), sqrtf(hand.z)});
     }
     static void flag(Builder &m, V at, float high, V cloth = {.08f, .14f, .42f}) {
         m.paint(white, Satin).tube(at, at + V{0, high, 0}, .05f, .03f, 6);
@@ -827,77 +825,6 @@ class Landmarks {
         for (float s : {-1.f, 1.f}) { float a = s * gate, e = s * w; battlements(m, std::min(a, e), std::max(a, e), -z + .1f, z - .1f, top, .78f, clay, Brick, V{.86f, .84f, .78f}); }
         battlements(m, -gate, gate, -z + .3f, z - .3f, top - .7f, .7f, clay, Brick, V{.86f, .84f, .78f});
         flag(m, {-4, top, 0}, 7.f); flag(m, {4, top, 0}, 7.f);
-    }
-    // London Court, 1937: a mock-Tudor front with a clock at each end of the arcade.
-    void londonCourt() {
-        auto front = [&](P at, P outward, float w) {
-            P d{-outward.y, outward.x};
-            float g = ground.surface(at.x + outward.x * 2, at.y + outward.y * 2);
-            Builder m(out);
-            m.along({at.x, g - .05f, at.y}, d);
-            float f = simd_dot(P{m.ez.x, m.ez.z}, outward) > 0 ? 1.f : -1.f;
-            const int side = f > 0 ? South : North;
-            const V cream{.93f, .87f, .72f}, oak{.17f, .12f, .09f}, carved{.90f, .84f, .66f};
-            const float gate = 1.75f;
-            auto slab = [&](float x, float y, float ww, float hh, float proud, V c, int layer) { coat(m, c, Matte, layer).box(x, y, f * (proud / 2 - .15f), ww, hh, proud + .3f); };
-            for (float s : {-1.f, 1.f}) { slab(s * (w / 2 + gate) / 2, 0, w / 2 - gate, 5.6f, .5f, V{.86f, .78f, .76f}, Brick); slab(s * (gate + .28f), 0, .56f, 5.f, .75f, carved, Limestone); }
-            slab(0, 4.5f, gate * 2 + .6f, 1.1f, .75f, carved, Limestone);
-            for (float s : {-1.f, 1.f}) for (int k = 0; k < 6; ++k) { // the depressed arch
-                float x0 = gate * k / 6, x1 = gate * (k + 1) / 6, y0 = 4.5f - 1.25f * powf(x0 / gate, 2.f), y1 = 4.5f - 1.25f * powf(x1 / gate, 2.f), q = f * .72f;
-                coat(m, carved, Matte, Limestone);
-                m.quad({s * x0, y0, q}, {s * x1, y1, q}, {s * x1, 4.6f, q}, {s * x0, 4.6f, q}); m.quad({s * x1, y1, q}, {s * x0, y0, q}, {s * x0, 4.6f, q}, {s * x1, 4.6f, q});
-                m.quad({s * x0, y0, q}, {s * x1, y1, q}, {s * x1, y1, 0}, {s * x0, y0, 0}); m.quad({s * x1, y1, q}, {s * x0, y0, q}, {s * x0, y0, 0}, {s * x1, y1, 0});
-            }
-            for (float s : {-1.f, 1.f}) { m.paint(V{.9f, .9f, .88f}, Matte).box(s * 1.35f, 4.75f, f * .77f, .42f, .5f, .06f); m.paint(V{.72f, .08f, .07f}, Matte).box(s * 1.35f, 4.75f, f * .80f, .1f, .5f, .04f); m.box(s * 1.35f, 4.96f, f * .80f, .42f, .1f, .04f); }
-            slab(0, 5.6f, w, 6.2f, .55f, cream, Render);
-            // Timber frame: posts, rails and braces.
-            const float face = f * .60f;
-            coat(m, oak, Satin, Timber);
-            for (int i = 0; i <= 8; ++i) m.box(w * .97f * (i / 8.f - .5f), 5.6f, face, .20f, 6.2f, .16f);
-            for (float y : {5.6f, 7.4f, 8.7f, 11.6f}) m.box(0, y, face, w, .22f, .20f);
-            for (float s : {-1.f, 1.f}) for (float x : {.18f, .31f, .43f}) m.tube({s * w * x, 5.8f, face}, {s * w * (x + .10f), 7.4f, face}, .08f, .08f, 4);
-            for (float s : {-1.f, 1.f}) for (float x : {.22f, .37f}) {
-                m.paint(V{.24f, .27f, .28f}, GlassFinish).box(s * w * x, 8.9f, face, w * .11f, 2.5f, .10f);
-                m.paint(oak, Satin).box(s * w * x, 8.9f, face, .07f, 2.5f, .14f); m.box(s * w * x, 10.4f, face, w * .11f, .07f, .14f);
-            }
-            // Two gables above, on brackets.
-            for (float s : {-1.f, 1.f}) {
-                float x = s * w * .25f, h = w * .25f, out_ = f * .95f;
-                for (float o : {-1.f, 1.f}) { coat(m, cream, Matte, Render).triangle({x - o * h, 11.8f, out_}, {x + o * h, 11.8f, out_}, {x, 11.8f + h * 1.1f, out_}, P{0, 0}, P{1, 0}, P{0, 1}); }
-                coat(m, oak, Satin, Timber).box(x, 11.6f, f * .7f, h * 2.1f, .26f, .7f);
-                for (float o : {-1.f, 1.f}) {
-                    m.tube({x + o * (h + .25f), 11.65f, out_ * 1.06f}, {x, 12.f + h * 1.1f, out_ * 1.06f}, .15f, .15f, 5);
-                    m.tube({x + o * h * .5f, 11.8f, out_ * 1.02f}, {x + o * h * .15f, 11.8f + h * .9f, out_ * 1.02f}, .07f, .07f, 4);
-                    coat(m, V{.70f, .82f, .68f}, Matte, RoofTile);
-                    V a{x + o * (h + .35f), 11.55f, out_ * 1.15f}, t{x, 12.2f + h * 1.1f, out_ * 1.15f}, back{0, 0, -f * 6.5f};
-                    m.quad(a, t, t + back, a + back); m.quad(t, a, a + back, t + back);
-                    coat(m, oak, Satin, Timber);
-                }
-                m.tube({x, 11.8f, out_ * 1.02f}, {x, 11.7f + h * 1.1f, out_ * 1.02f}, .09f, .09f, 4);
-            }
-            // The clock in its carved bay over the arch.
-            coat(m, carved, Matte, Limestone).box(0, 6.1f, f * 1.0f, 2.7f, 3.f, 1.5f);
-            m.box(0, 9.1f, f * 1.0f, 3.1f, .4f, 1.9f);
-            drum(m, 0, f * .9f, 5.2f, 6.1f, .3f, 1.6f, 8, pi / 8);
-            coat(m, slate, Matte, RoofTile); drum(m, 0, f * .9f, 9.5f, 10.4f, 1.8f, .5f, 8, pi / 8);
-            clock(m, side, 0, 7.6f, 1.05f, 1.76f, V{.62f, .50f, .24f}, V{.93f, .93f, .90f}, dark);
-            V right = f > 0 ? m.ex : -m.ex, p = m.world({0, 4.9f, f * .93f});
-            font.write(small, "LONDON COURT", p, right, {0, 1, 0}, .30f, {.12f, .07f, .03f}, 0, .5f, 2.3f);
-            lights.push_back(simd_float4{at.x + outward.x * 1.5f, g + 3.1f, at.y + outward.y * 1.5f, .45f});
-        };
-        front(P{351.f, -522.6f}, simd_normalize(P{-.37f, .93f}), 10.4f);
-        front(P{394.f, -628.4f}, simd_normalize(P{.36f, -.93f}), 12.8f);
-        // The Hay Street end passes under a building.
-        if (auto *b = get(147109111)) {
-            const auto &r = b->rings[0];
-            Builder m(out);
-            m.paint(V{.80f, .75f, .62f}, Matte);
-            float y = b->datum + b->low;
-            for (size_t k = 1; k + 1 < r.size(); ++k) for (int s = 0; s < 2; ++s) {
-                P a = r[0], c = r[k + size_t(s)], e = r[k + 1 - size_t(s)];
-                m.triangle({a.x, y, a.y}, {c.x, y, c.y}, {e.x, y, e.y}, a, c, e);
-            }
-        }
     }
     // The Old Mill at Mill Point, 1835: a whitewashed tower with four sails.
     void oldMill() {
