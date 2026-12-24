@@ -20,7 +20,7 @@ class Life {
     Crowd crowd{pathPack, figures, traffic, transit, scene.floor, scene.ground, scene.obstacles};
     Vehicle car;
     int carModel = Sedan;
-    V carColour{.58f, .10f, .055f};
+    V carColour{.47f, .062f, .038f};
     struct Parked { Vehicle body; int type; V colour; };
     std::vector<Parked> parked;
     float doors[2] = {0, 0};     // the player's right and left doors, 0 to 1
@@ -211,6 +211,7 @@ class Life {
     struct Shade { simd_float4 pose, bulk; float d2; };
     std::vector<Shade> shades; // footprints, nearest first
     bool showCar = true;
+    float window = 0; // how far the driver's window is down
     // People: instances by figure and level of detail, and the joints they share.
     std::vector<Body2> bodies;
     std::vector<simd_float4> bones;
@@ -288,7 +289,8 @@ class Life {
             ++troupe.back().count;
             int go = q.running > .5f ? int(Figures::Run) : q.walk;
             simd_float4 *rows = &bones[i * Figures::joints * 3];
-            figures.pose(figures.figures[size_t(q.figure)], q.idle, q.idleAt, go, q.stride, q.moving, rows);
+            if (q.climbs) figures.climb(figures.figures[size_t(q.figure)], q.limbs, q.idleAt, rows);
+            else figures.pose(figures.figures[size_t(q.figure)], q.idle, q.idleAt, go, q.stride, q.moving, rows);
             if (simd_length_squared(q.sway) > 4e-6f) { // somebody who was pushed leans over their feet
                 const float c = cosf(q.yaw), s = sinf(q.yaw), x = q.sway.x * c + q.sway.y * s, z = q.sway.y * c - q.sway.x * s;
                 for (int j = 0; j < Figures::joints; ++j) {
@@ -343,7 +345,7 @@ class Life {
         if (showCar) {
             int f = lamps((lights || dim(car)) && car.engineOn, braking && car.engineOn, 0, car.gear < 0 && car.engineOn && car.speed() < -.1f);
             if (!occupied) f &= ~Occupied;
-            add(car, carModel, carColour, V{1, 1, 1}, .271f, f, simd_float4{smooth01(doors[0]), smooth01(doors[1]), 0, 0}, -1, true);
+            add(car, carModel, carColour, V{1, 1, 1}, .372f, f | Mine, simd_float4{smooth01(doors[0]), smooth01(doors[1]), smooth01(window), 0}, -1, true);
         }
         for (auto &a : traffic.agents) {
             if (a->own) continue;

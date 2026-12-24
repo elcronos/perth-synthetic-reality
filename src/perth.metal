@@ -395,7 +395,10 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             // Thin sheets show the side that is looked at. Relief that would face away is hidden behind the relief
             // in front of it, so bend it back towards the eye.
             float3 e=unit(p-f.eye.xyz);
-            if(fromBehind(p,N,e))s.normal=-s.normal;
+            if(fromBehind(p,N,e)){
+                s.normal=-s.normal;
+                if(m==51&&data/32==9){s.albedo=float3(.115,.115,.12);s.f0=.03;s.rough=.9;} // painted sheets are lined on the inside
+            }
             float away=dot(s.normal,e)+.04;
             if(away>0.)s.normal=unit(s.normal-e*away);
         }
@@ -1130,6 +1133,8 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
                 if(own.y>0.)vis=mix(vis,own.x*sunlight(p+f.sun.xyz*.30,n,f,shadow,closeSun)*encoded.w,own.y);
             }
             float3 f0=b.w<0.?b.rgb*(-b.w):float3(b.w),flat=b.w<0.?b.rgb*(1.+b.w):b.rgb;
+            const float clear=m==58?b.x:0.;
+            if(m==58)flat=float3(0.);
             if(!leaf&&!hair&&dot(n,d)>0.)n=-n;
             float3 r=reflect(d,n);
             float3 white=sunWhite(f)*pi;
@@ -1155,7 +1160,8 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             float3 env=r.y>-.02?mix(skyLight(r,f,sky,3.,table),soft,saturate(rough*2.2-.15)):soft;
             if(within)env=soft*tubeSky(tube,r)+tubeLight(tube,r,f)*.30; // the walls opposite
             if(rough<.24&&dist<1500.&&(f.settings.z<.5||dist<60.||f.live.x>.5))
-                env=traceReflect((shown?p-d*(own*2.5/max(-dot(n,d),.12f)):p)+n*.05,r,env,rough,f,mesh,city,shadow,table,styles,bores);
+                env=mix(traceReflect((shown?p-d*(own*2.5/max(-dot(n,d),.12f)):p)+n*.05,r,env,rough,f,mesh,city,shadow,table,styles,bores),env,
+                        m==51?smoothstep(.075,.20,rough):0.); // dust near the road blurs what the paint mirrors
             else if(within)color+=tubeShine(tube,n,-d,f,f0,rough)*shade;
             float nv=saturate(-dot(n,d));
             if(hair)nv=max(nv,.55f); // strands round the edge of a head do not mirror the sky as a smooth ball would
@@ -1164,6 +1170,12 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             color*=contact;
             color+=afterDark(p,n,d,flat,f0,rough,shade*contact,f,lampMap,noises,tube.within);
             if(!hair)color+=x.rgb; // hair keeps its direction there
+            if(clear>0.){
+                // Through the windows on the far side of a car shows the street behind it.
+                float3 far=beyond(d,tube,f);
+                if(dist<90.)far=traceReflect(p,d,far,.05,f,mesh,city,shadow,table,styles,bores);
+                color+=far*clear;
+            }
             encoded.w=0.;
         }else if(m==22){
             // The rear camera looks backwards. A mirror must reverse its image.

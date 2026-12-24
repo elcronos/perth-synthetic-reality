@@ -542,7 +542,7 @@ inline void memorial(std::vector<float> &mesh, const World &world) {
     origin.y = world.general(approach.x, approach.z) ? world.streets->ground.surface(approach.x, approach.z) - .02f
                                                      : world.height(approach.x, approach.z);
     Masonry m{mesh, origin, front};
-    const V granite{.655f, .643f, .607f}, dressed{.752f, .744f, .708f}, white{1.125f, 1.132f, 1.109f};
+    const V granite{.655f, .643f, .607f}, dressed{.600f, .594f, .567f}, white{.700f, .705f, .690f};
     m.box(0, -7.5f, 4.75f, 14.2f, 8.96f, 12.46f, granite, 25);
     for (int i = 0; i < 7; i++) {
         float top = .26f + .2f * i;

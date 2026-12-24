@@ -388,7 +388,7 @@ void drawActors(id<MTLRenderCommandEncoder> enc, bool light, bool close) {
             auto open = life->actors[i].open;
             bool bus = g.model >= street::BusClass;
             bool boarded = int(life->actors[i].paint.w) & street::Boarded;
-            if (boarded || (bus ? open.z + open.w > 0 : open.x + open.y > 0))
+            if (boarded || open.x + open.y + open.z + open.w > 0)
                 draw(r.cabin, r.cabins, i, 1);
             int head = life->boards[i];
             if (bus && head >= 0) {

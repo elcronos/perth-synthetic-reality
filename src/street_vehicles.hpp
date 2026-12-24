@@ -21,7 +21,7 @@ struct Actor {
     simd_float4 dentAt[4], dentBy[4];
 };
 static_assert(sizeof(Actor) == 288);
-enum ActorFlag { HeadOn = 1, BrakeOn = 2, LeftOn = 4, RightOn = 8, ReverseOn = 16, Occupied = 32, CabinOn = 64, Boarded = 128 };
+enum ActorFlag { HeadOn = 1, BrakeOn = 2, LeftOn = 4, RightOn = 8, ReverseOn = 16, Occupied = 32, CabinOn = 64, Boarded = 128, Mine = 256 };
 enum Part { Shell = 0, WheelPart = 1, UprightPart = 5, DoorPart = 7, LeafPart = 9, RigidPart = 13, BlockPart = 14, PlatePart = 20 };
 enum LampCode { HeadLamp = 1, TailLamp, LeftFront, RightFront, LeftRear, RightRear, BackLamp, StopLamp, CabinLamp };
 constexpr int Coat = 9;       // clear-coated paint, see solid() in street.metal
@@ -129,7 +129,7 @@ struct Body {
             if (t > 1e-4f) k = std::min(k, (top - hub) / t);
             return V{x, std::max(y0, hub + k * t), axle + k * c};
         };
-        Look dark{V{.16f, .165f, .17f}, 0, code(Bare, Matte), Solid, RigidPart, false}, lip{V{.13f, .135f, .14f}, 0, code(Bare, Satin), Solid, Shell, false};
+        Look dark{V{.10f, .10f, .103f}, 0, code(Bare, Rubber), Solid, RigidPart, false}, lip{V{.13f, .135f, .14f}, 0, code(Bare, Satin), Solid, Shell, false};
         V side{s, 0, 0};
         auto quad = [&](V a, V b, V c, V d, V n, const Look &l) { for (V p : {a, b, c, c, d, a}) put(p, n, l); };
         for (int i = 0; i < 16; ++i) {
@@ -154,11 +154,11 @@ inline void truckWheel(Mesh &out, V hub, float R, float width, float s, int part
     auto put = [&](V p, V n, V colour, int finish) {
         out.push_back({p.x, p.y, p.z, Solid, n.x, n.y, n.z, code(Bare, finish), 0, 0, float(part), 0, colour.x, colour.y, colour.z, 0});
     };
-    V rubber{.20f, .20f, .205f}, tread{.24f, .24f, .24f}, steel = dished ? V{.70f, .71f, .72f} : V{.46f, .47f, .48f}, dark{.12f, .12f, .125f};
+    V rubber{.12f, .12f, .123f}, tread{.15f, .15f, .15f}, steel = dished ? V{.70f, .71f, .72f} : V{.46f, .47f, .48f}, dark{.12f, .12f, .125f};
     float dish = dished ? .16f : .03f;
     struct Row { float x, r; V colour; int finish; };
-    const Row rows[] = {{-width, .55f, rubber, Matte}, {-width + .02f, .97f, tread, Matte}, {-width + .04f, 1, tread, Matte}, {-.04f, 1, tread, Matte}, {-.015f, .97f, rubber, Matte},
-                        {0, .82f, rubber, Matte}, {-.012f, .62f, steel, Satin}, {-.03f, .59f, steel, Satin}, {-dish, .55f, steel, Satin}, {-dish - .01f, .40f, steel, Satin}, {-dish + .03f, .30f, steel, Satin},
+    const Row rows[] = {{-width, .55f, rubber, Rubber}, {-width + .02f, .97f, tread, Rubber}, {-width + .04f, 1, tread, Rubber}, {-.04f, 1, tread, Rubber}, {-.015f, .97f, rubber, Rubber},
+                        {0, .82f, rubber, Rubber}, {-.012f, .62f, steel, Satin}, {-.03f, .59f, steel, Satin}, {-dish, .55f, steel, Satin}, {-dish - .01f, .40f, steel, Satin}, {-dish + .03f, .30f, steel, Satin},
                         {-dish + .05f, .20f, steel, Satin}, {-dish + .10f, .16f, dark, Satin}, {-dish + .11f, 0, dark, Satin}};
     constexpr int sides = 28;
     auto at = [&](int k, int i) { float a = i * 2 * pi / sides; return V{hub.x + s * rows[k].x, hub.y + R * rows[k].r * cosf(a), hub.z + R * rows[k].r * sinf(a)}; };
@@ -240,7 +240,7 @@ inline Mesh shell(int model) {
             v.param = float(strip ? (red ? LeftRear : LeftFront) + int(right) : red ? (fabsf(p[7] - .48f) < .01f ? BackLamp : fabsf(p[0]) < .43f ? StopLamp : TailLamp) : HeadLamp);
             v.v = p[7];
         } else if (m == 0 && c.x > .4f && c.y < .1f) v.vx = float(UprightPart + (p[0] > 0)), v.param = code(Bare, Satin);
-        else if (m == 0) v.r = std::max(.08f, sqrtf(c.x) * .62f), v.g = std::max(.08f, sqrtf(c.y) * .62f), v.b = std::max(.08f, sqrtf(c.z) * .62f);
+        else if (m == 0) v.r = std::max(.06f, sqrtf(c.x) * .37f), v.g = std::max(.06f, sqrtf(c.y) * .37f), v.b = std::max(.06f, sqrtf(c.z) * .37f), v.param = code(Bare, Rubber);
         out.push_back(v);
     }
     // Triangles that straddle a tag keep the tag of the majority, so nothing stretches when a door opens.
@@ -249,6 +249,14 @@ inline Mesh shell(int model) {
         out[i].vx = out[i + 1].vx = out[i + 2].vx = m;
     }
     float lift = model == 1 ? .098f : 0;
+    // The skirt behind the diffuser is black plastic.
+    for (size_t i = 0; i + 2 < out.size(); i += 3) {
+        const float low = std::min({out[i].z, out[i + 1].z, out[i + 2].z}), high = std::max({out[i].y, out[i + 1].y, out[i + 2].y});
+        if (out[i].aux != 1 || low < 2.03f || high > .325f + lift) continue;
+        for (size_t k = i; k < i + 3; ++k) { out[k].aux = 0; out[k].r = out[k].g = out[k].b = .045f; out[k].param = code(Bare, Satin); }
+    }
+    // The painted arches end behind the black sill, not below it.
+    for (Vert &v : out) if (v.aux == 1 && fabsf(v.z) > .96f && fabsf(v.z) < 1.10f) v.y = std::max(v.y, model == 1 ? .258f : .203f);
     plate(out, V{0, .449f + lift, -2.428f}, -1, .372f, .105f);
     plate(out, V{0, .629f + lift, 2.428f}, 1, .372f, .105f);
     return out;
@@ -884,6 +892,7 @@ inline Mesh openCabin(const std::vector<float> &trim) {
         }
         V m = (V{t[0].x, t[0].y, t[0].z} + V{t[1].x, t[1].y, t[1].z} + V{t[2].x, t[2].y, t[2].z}) / 3;
         if (fabsf(m.x) > .80f || (fabsf(m.x) > .60f && m.y > .93f) || m.y > 1.24f || m.z > 1.15f || m.z < -.62f) continue; // mirrors, pillars and lining: the body has its own
+        if (m.z > .32f && fabsf(m.x) > .50f && m.y > .86f) continue; // the glass of the back doors stands further in than the belts
         auto all = [&](auto test) { return test(t[0]) && test(t[1]) && test(t[2]); };
         float s = m.x > 0 ? 1.f : -1.f;
         if (all([&](const Vert &v) { return v.x * s > .615f && v.y < .95f && v.z > -.70f && (v.y > .28f || v.x * s > .70f); })) {
@@ -915,6 +924,75 @@ inline Mesh openCabin(const std::vector<float> &trim) {
 }
 } // namespace build
 
+// The bodywork comes as a coarse net, and clear coat and glass mirror every corner of it. Curve the surface between the
+// points of the net (positions after Vlachos and others, "Curved PN triangles", 2001), then even out how it turns.
+struct Skin {
+    struct Node { V at, n, sum; bool glass; };
+    std::vector<Node> nodes;
+    std::vector<int> of;                     // the node of each corner, or -1 off the paint and the glass
+    std::unordered_map<uint64_t, int> edges; // how many painted triangles meet at each edge
+    static uint64_t edge(int a, int b) { return uint64_t(std::min(a, b)) << 32 | uint32_t(std::max(a, b)); }
+    static bool glass(const Vert &v) { return int(v.kind + .5f) == Glazed; }
+    static bool coat(const Vert &v) { return glass(v) || (v.aux == 1 && int(v.kind + .5f) == Solid); }
+
+    explicit Skin(const Mesh &m) : of(m.size(), -1) {
+        std::unordered_map<uint64_t, std::vector<int>> spots;
+        for (size_t i = 0; i < m.size(); ++i) {
+            const Vert &v = m[i];
+            if (!coat(v)) continue;
+            const V at{v.x, v.y, v.z}, n = simd_normalize(V{v.nx, v.ny, v.nz} + V{0, 1e-6f, 0});
+            auto cell = [](float x) { return uint64_t(int64_t(lroundf(x * 2000)) + (1 << 20)) & 0x1fffff; };
+            auto &here = spots[cell(v.x) << 42 | cell(v.y) << 21 | cell(v.z)];
+            for (int k : here) if (nodes[size_t(k)].glass == glass(v) && simd_dot(nodes[size_t(k)].n, n) > .90f) { of[i] = k; break; } // a crease keeps both sides apart
+            if (of[i] < 0) { of[i] = int(nodes.size()); here.push_back(of[i]); nodes.push_back({at, n, n, glass(v)}); }
+            else nodes[size_t(of[i])].sum += n;
+        }
+        for (auto &q : nodes) q.n = simd_normalize(q.sum);
+        for (size_t t = 0; t + 2 < m.size(); t += 3) if (of[t] >= 0) for (size_t k = 0; k < 3; ++k) ++edges[edge(of[t + k], of[t + (k + 1) % 3])];
+    }
+    void even(int passes) {
+        for (; passes > 0; --passes) {
+            for (auto &q : nodes) q.sum = q.n * 2;
+            for (auto &e : edges) {
+                Node &a = nodes[size_t(e.first >> 32)], &b = nodes[size_t(e.first & 0xffffffff)];
+                const float w = std::clamp((simd_dot(a.n, b.n) - .85f) * 10, 0.f, 1.f) / (1 + simd_distance_squared(a.at, b.at) / .0016f);
+                const V n = a.n;
+                a.sum += b.n * w;
+                b.sum += n * w;
+            }
+            for (auto &q : nodes) q.n = simd_normalize(q.sum);
+        }
+    }
+    void put(Mesh &m) const { for (size_t i = 0; i < m.size(); ++i) if (of[i] >= 0) { const V n = nodes[size_t(of[i])].n; m[i].nx = n.x; m[i].ny = n.y; m[i].nz = n.z; } }
+};
+inline void polish(Mesh &m) {
+    Mesh out;
+    out.reserve(m.size() * 5 / 2);
+    Skin net(m);
+    net.even(2);
+    net.put(m);
+    for (size_t t = 0; t + 2 < m.size(); t += 3) {
+        if (net.of[t] < 0) { out.insert(out.end(), m.begin() + long(t), m.begin() + long(t) + 3); continue; }
+        const Vert v[3] = {m[t], m[t + 1], m[t + 2]};
+        Vert mid[3];
+        for (size_t k = 0; k < 3; ++k) {
+            const Vert &a = v[k], &b = v[(k + 1) % 3];
+            Vert &c = mid[k] = a;
+            const V pa{a.x, a.y, a.z}, pb{b.x, b.y, b.z}, na{a.nx, a.ny, a.nz}, nb{b.nx, b.ny, b.nz}, d = pb - pa, n = simd_normalize(na + nb);
+            V p = (pa + pb) / 2;
+            if (net.edges[Skin::edge(net.of[t + k], net.of[t + (k + 1) % 3])] == 2) p -= (na * simd_dot(d, na) - nb * simd_dot(d, nb)) / 8;
+            c.x = p.x; c.y = p.y; c.z = p.z; c.nx = n.x; c.ny = n.y; c.nz = n.z;
+            c.u = (a.u + b.u) / 2; c.v = (a.v + b.v) / 2; c.r = (a.r + b.r) / 2; c.g = (a.g + b.g) / 2; c.b = (a.b + b.b) / 2;
+            if (Skin::glass(a)) c.u = p.x, c.v = p.y, c.aux = p.z; // glass knows where it is in the car
+        }
+        for (const Vert &q : {v[0], mid[0], mid[2], mid[0], v[1], mid[1], mid[2], mid[1], v[2], mid[0], mid[1], mid[2]}) out.push_back(q);
+    }
+    Skin fine(out);
+    fine.even(4);
+    fine.put(out);
+    m.swap(out);
+}
+
 inline Model buildModel(int type) {
     Model m;
     Mesh &full = m.mesh[0];
@@ -939,6 +1017,7 @@ inline Model buildModel(int type) {
     m.hinge[1] = simd_float4{-.90f, type == Van ? .21f : .49f, -.865f, -1};
     m.mesh[1] = build::coarse(full, type < Van ? .075f : .11f);
     m.mesh[2] = build::coarse(full, type < Van ? .19f : .26f);
+    if (type <= Ute) polish(full);
     return m;
 }
 

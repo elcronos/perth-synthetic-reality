@@ -25,6 +25,8 @@ class Play {
     float look = 0, tilt = 0;  // glance away from straight ahead, degrees
     float yaw = 0, pitch = 0;  // view on foot and in the air, degrees
     float along = 0;           // progress through the door, seconds
+    float outward = 0;         // where the driver turns once out of the car, in degrees from its nose towards their side
+    P stepped{0, 0};           // where their feet were one step ago
     int side = 1;              // which door: 1 the driver's, -1 the passenger's
     bool stopFirst = false;    // brake to a halt, then get out
     Camera drone{{0, 200, 0}, 0, -35, 0, 70};
@@ -128,7 +130,10 @@ class Play {
         Vehicle &car = life.car;
         bool driving = mode == Driving;
         if (cruising() && (fabsf(in.pedal) > .1f || fabsf(in.steer) > .1f || in.handbrake)) life.release();
-        life.occupied = driving || mode == Leaving || mode == Entering;
+        life.occupied = driving || ((mode == Leaving || mode == Entering) && (cockpit || climbed() < .9f));
+        // Whoever parks lets the window down. It goes up again behind them, and when the car picks up speed.
+        const bool air = !cockpit && (mode == Leaving || (mode == Entering && along >= 0) || (driving && fabsf(life.car.speed()) < 6.5f));
+        life.window = std::clamp(life.window + (air ? dt : -dt) / 1.1f, 0.f, 1.f);
         // A foot on the pedal: quick to touch, slower to press right down, and quick to let go.
         float ask = driving && !stopFirst ? in.pedal : 0, press = ask * foot < 0 || fabsf(ask) < fabsf(foot) ? 7.f : fabsf(foot) < .5f ? 4.f : 1.4f;
         foot = driving ? foot + std::clamp(ask - foot, -press * dt, press * dt) : 0;
@@ -210,7 +215,7 @@ class Play {
         if (mode == Walking) return walkCamera();
         if (mode == Leaving || mode == Entering) {
             if (along < 0) return walkCamera();
-            float u = smooth01((mode == Leaving ? along - .42f : 1.15f - along) / .95f);
+            float u = cockpit ? smooth01((mode == Leaving ? along - .42f : 1.15f - along) / .95f) : smooth01((climbed() - .7f) / 2);
             Camera in = seatCamera(), out = walkCamera();
             if (!cockpit) in = chaseCamera();
             Camera c = in;
@@ -228,8 +233,17 @@ class Play {
     }
     bool seated() const { return cockpit && (mode == Driving || (mode == Leaving && along < .42f) || (mode == Entering && along > 1.15f)); }
     // The person is drawn when seen from outside.
-    bool visibleSelf() const { return mode == Walking || (mode == Entering && along < 0) ? !eyes : (mode == Leaving && !cockpit && along > .75f) || (mode == Entering && !cockpit && along < .75f); }
+    bool visibleSelf() const {
+        if (mode == Walking || (mode == Entering && along < 0)) return !eyes;
+        return !cockpit && (mode == Leaving || mode == Entering || (mode == Driving && life.window > .02f));
+    }
     V driverEye() const { return V{.308f, 1.27f, .18f}; }
+    // How far the player has come on the way out of the car, in seconds, as seen from outside.
+    float climbed() const { return mode == Leaving ? along : mode == Entering ? climbing - std::max(0.f, along) : 0; }
+    P clearOf(int s) const { // beside the back door, where the front one swings past
+        V w = life.car.world(V{1.36f * s, 0, .86f});
+        return P{w.x, w.z};
+    }
     P doorSpot(int s) const {
         V w = life.car.world(V{1.42f * s, 0, -.25f});
         return P{w.x, w.z};
@@ -400,16 +414,59 @@ class Play {
         q.idleAt += dt * 12;
         q.lean += ((me.down > .4f ? 1.f : 0.f) - q.lean) * (1 - expf(-dt * 7));
         q.balance(dt);
+        q.climbs = false;
+        if (mode == Driving || mode == Leaving || (mode == Entering && along >= 0)) climb(dt);
+    }
+    // How the driver gets out, as seen from outside: the door opens, they swing their legs over the sill, stand up, step
+    // clear of the door and shut it behind them. Getting in is the same backwards.
+    static constexpr float climbing = 3;
+    void climb(float dt) {
+        Person &q = life.self;
+        const Vehicle &car = life.car;
+        const auto &f = life.figures.figures[size_t(q.figure)];
+        const float t = climbed(), s = mode == Driving ? 1.f : float(side), quarter = 1.46f, high = .46f;
+        auto part = [&](float from, float to) { return smooth01((t - from) / (to - from)); };
+        const float swing = part(.42f, 1.18f), rise = part(1.12f, 2), aside = part(1.94f, 2.84f);
+        Figures::Limbs l;
+        l.stand = rise;
+        l.drive = 1 - part(.36f, .96f);
+        l.lean = .07f * (1 - swing) + .16f * swing * (1 - rise) + .56f * sinf(pi * powf(rise, .8f));
+        q.yaw = car.q.yaw() + s * quarter * swing;
+        // From a place in the figure's frame to the street.
+        auto out = [&](V w) { const float c = cosf(q.yaw), n = sinf(q.yaw); return V{w.x * c - w.z * n, 0, w.x * n + w.z * c}; };
+        q.p = car.world(V{(.37f + .17f * swing) * s, 0, .16f + .04f * swing});
+        if (rise <= 0) l.hip = high;
+        else { // the feet stay where they came down
+            static thread_local simd_float4 rows[Figures::joints * 3];
+            const V down = life.figures.climb(f, {0, 0, .16f, high}, q.idleAt, rows), now = life.figures.climb(f, l, q.idleAt, rows);
+            q.p += out(down) - out(now);
+            const float road = life.scene.floor.height(q.p.x, q.p.z, car.origin().y + .5f);
+            q.p.y += (road - q.p.y) * rise;
+        }
+        q.limbs = l;
+        q.climbs = aside <= 0;
+        if (q.climbs) return;
+        const V from = q.p;
+        q.p = from + (me.p - from) * aside;
+        const float step = simd_distance(P{q.p.x, q.p.z}, stepped) / std::max(dt, 1e-3f), pace = step < 3 ? step : 0;
+        const P went = P{q.p.x, q.p.z} - stepped;
+        stepped = P{q.p.x, q.p.z};
+        q.yaw += remainderf(car.q.yaw() + outward * s / turn - q.yaw, 2 * pi) * aside;
+        q.moving = std::clamp(pace / .5f, 0.f, 1.f);
+        q.running = 0;
+        const auto &walk = life.figures.loop(f.woman, q.walk);
+        q.stride += (simd_dot(went, heading(q.yaw)) < 0 ? -pace : pace) / walk.speed * walk.rate * dt;
     }
     // Through the door ------------------------------------------------------------------------------
     void getOut() {
         stopFirst = false;
         side = clearSpot(1) || !clearSpot(-1) ? 1 : -1;
-        P s = doorSpot(side);
+        P s = cockpit ? doorSpot(side) : clearOf(side);
         me = Walker{};
         me.p = V{s.x, life.scene.floor.height(s.x, s.y, life.car.origin().y + .5f), s.y};
-        me.facing = life.car.q.yaw();
-        yaw = life.car.q.yaw() * turn;
+        me.facing = life.car.q.yaw() + (cockpit ? 0 : outward * float(side) / turn);
+        yaw = me.facing * turn;
+        stepped = s;
         pitch = -2;
         eyes = cockpit;
         mode = Leaving;
@@ -425,6 +482,8 @@ class Play {
     void getIn() {
         P me_{me.p.x, me.p.z};
         side = simd_distance(me_, doorSpot(1)) <= simd_distance(me_, doorSpot(-1)) + .6f ? 1 : -1;
+        cockpit = eyes;
+        outward = 0;
         mode = Entering;
         along = -1;
         waiting = 0;
@@ -439,8 +498,8 @@ class Play {
         // Walk round the nearer end of the car to the door.
         V l = life.car.local(me.p);
         const Machine &m = *life.car.machine;
-        float hx = m.width / 2 + .52f, hz = m.length / 2 + .55f, end = l.z > 0 ? 1.f : -1.f;
-        V to{hx * side, 0, -.25f};
+        float hx = m.width / 2 + .52f, hz = m.length / 2 + .55f, end = l.z > 0 ? 1.f : -1.f, at = cockpit ? -.25f : .86f;
+        V to{hx * side, 0, at};
         if (l.x * side < m.width / 2 + .1f) to = fabsf(l.z) < hz - .25f ? V{l.x > 0 ? hx : -hx, 0, end * hz} : V{hx * side, 0, end * hz};
         V goal = life.car.world(to);
         P d = P{goal.x, goal.z} - P{me.p.x, me.p.z};
@@ -453,23 +512,23 @@ class Play {
         yaw += remainderf(yawOf(d) * turn - yaw, 360.f) * (1 - expf(-dt * 6));
         pitch += (-6 - pitch) * (1 - expf(-dt * 4));
         waiting += dt;
-        V k = life.car.world(V{hx * side, 0, -.25f});
+        V k = life.car.world(V{hx * side, 0, at});
         if (simd_distance(P{k.x, k.z}, P{me.p.x, me.p.z}) < .42f || waiting > 6) along = 0;
     }
     void door(float dt) {
         if (along < 0) { approach(dt); return; }
         along += dt;
         float &d = life.doors[side > 0 ? 0 : 1];
-        d = smooth01(along / .42f) * (1 - smooth01((along - 1.35f) / .40f));
+        d = cockpit ? smooth01(along / .42f) * (1 - smooth01((along - 1.35f) / .40f)) : smooth01((climbed() - .04f) / .62f) * (1 - smooth01((climbed() - 2.32f) / .62f));
         if (mode == Entering) {
             // Close the last steps to the door while it opens.
-            P s = doorSpot(side);
+            P s = cockpit ? doorSpot(side) : clearOf(side);
             float k = 1 - expf(-dt * 7);
             me.p.x += (s.x - me.p.x) * k;
             me.p.z += (s.y - me.p.z) * k;
             yaw += remainderf(life.car.q.yaw() * turn - yaw, 360.f) * k;
         }
-        if (along < 1.8f) return;
+        if (along < (cockpit ? 1.8f : climbing)) return;
         d = 0;
         if (mode == Leaving) { mode = Walking; life.car.engineOn = false; look = tilt = 0; }
         else finishIn();

@@ -767,6 +767,78 @@ static void checkPlay(Scene &s) {
 }
 
 // Both stairs of the DNA Tower can be climbed by keeping to the middle of the treads.
+// Getting out of the car and in again, as seen from outside: nobody jumps from one place to another, the feet come down on
+// the road and stay there while the rest of the body rises, and the door is shut in the end.
+static void checkClimbing(Scene &s) {
+    Play p(s);
+    p.life.setClock(day + 10.5 * 3600);
+    auto &n = s.network;
+    size_t best = 0;
+    for (size_t i = 0; i < n.links.size(); ++i)
+        if (n.names[size_t(n.links[i].name)] == "St Georges Terrace" && n.links[i].length > n.links[best].length * (best ? 1 : 0)) best = i;
+    auto lane = n.on(n.links[best], 20, n.laneOffset(n.links[best], 0));
+    p.begin(lane.at, yawOf(lane.dir));
+    p.life.traffic.agents.clear();
+    p.life.crowd.clear();
+    p.life.crowd.limit = 0;
+    p.cockpit = p.eyes = false;
+    Play::Input in;
+    for (int k = 0; k < 120; ++k) p.tick(1 / 60.f, in);
+    struct Pose { V head, hips, foot[2]; };
+    auto pose = [&] {
+        static simd_float4 rows[Figures::joints * 3];
+        const Person &q = p.life.self;
+        const auto &figures = p.life.figures;
+        const auto &f = figures.figures[size_t(q.figure)];
+        if (q.climbs) figures.climb(f, q.limbs, q.idleAt, rows);
+        else figures.pose(f, q.idle, q.idleAt, q.walk, q.stride, q.moving, rows);
+        auto at = [&](int j) {
+            const V a = f.place[j];
+            const simd_float4 *r = rows + j * 3;
+            const V w{simd_dot(r[0].xyz, a) + r[0].w, simd_dot(r[1].xyz, a) + r[1].w, simd_dot(r[2].xyz, a) + r[2].w};
+            const float c = cosf(q.yaw), e = sinf(q.yaw);
+            return q.p + V{w.x * c - w.z * e, w.y, w.x * e + w.z * c};
+        };
+        return Pose{at(5), at(0), {at(14), at(24)}};
+    };
+    auto go = [&](Play::Mode until, const char *what) {
+        Pose was = pose();
+        const V seat = was.head;
+        float head = 0, hips = 0, slip = 0, deep = 0;
+        V down[2];
+        bool stands = false;
+        int k = 0;
+        for (; k < 600 && p.mode != until; ++k) {
+            p.tick(1 / 60.f, in);
+            const Pose now = pose();
+            head = std::max(head, simd_distance(now.head, was.head));
+            hips = std::max(hips, simd_distance(now.hips, was.hips));
+            const float t = p.climbed();
+            if (t > 1.2f && t < 1.9f && p.life.self.climbs) {
+                for (int i = 0; i < 2; ++i) {
+                    if (!stands) down[i] = now.foot[i];
+                    slip = std::max(slip, hypotf(now.foot[i].x - down[i].x, now.foot[i].z - down[i].z));
+                }
+                stands = true;
+            }
+            const float road = s.floor.height(p.life.self.p.x, p.life.self.p.z, p.life.car.origin().y + .5f);
+            if (t > 2) deep = std::max(deep, fabsf(p.life.self.p.y - road));
+            was = now;
+        }
+        printf("%s took %.1f s: the head moved at most %.1f cm in a frame, the hips %.1f cm, the feet slipped %.1f cm and stood %.1f cm off the road\n", what, k / 60., head * 100, hips * 100, slip * 100, deep * 100);
+        assert(p.mode == until && stands && head < .06f && hips < .06f && slip < .10f && deep < .06f && p.life.doors[0] == 0 && p.life.doors[1] == 0);
+        return simd_distance(seat, was.head);
+    };
+    p.act();
+    const float away = go(Play::Walking, "getting out");
+    const P stands{p.me.p.x, p.me.p.z};
+    assert(simd_distance(stands, p.clearOf(p.side)) < .15f && away > .7f && away < 2.5f);
+    for (int k = 0; k < 60; ++k) p.tick(1 / 60.f, in);
+    assert(p.offer() == Play::GetIn);
+    p.act();
+    go(Play::Driving, "getting in");
+}
+
 static void checkTower(Scene &s) {
     auto b = std::find_if(s.buildings.begin(), s.buildings.end(), [](const Building &q) { return q.id == Landmarks::lookout; });
     assert(b != s.buildings.end());
@@ -955,5 +1027,6 @@ int main() {
     checkMeeting(s);
     checkMalls(s);
     checkPlay(s);
+    checkClimbing(s);
     puts("Street layer passed.");
 }

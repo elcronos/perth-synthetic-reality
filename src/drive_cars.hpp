@@ -689,7 +689,7 @@ static void driveCar(std::vector<float> &vertices, float x, float y, float z, fl
             if (rear) {
                 for (int k = 0; k < 3; k++) {
                     float u = .21f + k * .085f;
-                    fascia(sign * u, sign * (u + .012f), sill, sill + .078f, .076f, chrome * .35f, 9);
+                    fascia(sign * u, sign * (u + .012f), sill + .036f, sill + .084f, .072f, chrome * .35f, 9);
                 }
             } else
                 fascia(sign * .613f, sign * .793f, lo + .079f, lo + .093f, .029f, chrome * .74f, 9);

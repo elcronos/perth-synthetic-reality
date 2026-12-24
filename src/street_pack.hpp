@@ -100,7 +100,7 @@ enum Layer {
     CourtBrick, Roughcast, Carving, Adzed, // London Court
     Bare = 31
 };
-enum Finish { Matte, Satin, Metal, Chrome, GlassFinish, Lamp, LeafFinish, WaterFinish, Screen, Leaded = 14, Awning, Shown };
+enum Finish { Matte, Satin, Metal, Chrome, GlassFinish, Lamp, LeafFinish, WaterFinish, Screen, Leaded = 14, Awning, Shown, Rubber };
 inline float code(int layer, int finish) { return float(layer + 32 * finish); }
 
 // Half precision floats, which every GPU can filter. Not all can filter 32-bit ones.

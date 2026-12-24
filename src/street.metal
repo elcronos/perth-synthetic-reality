@@ -533,7 +533,7 @@ Skin earth(float3 P,float3 N,int data,constant Frame &f,texture2d_array<float> c
         float joint=min(abs(fract(q.x/3.02)-.5)*3.02,abs(q.y-.32));
         float slope=max(length(float2(dfdx(n),dfdy(n)))/max(px*.7f,1.e-4f),.02f),crack=abs(n-.52)/slope;
         float wear=noises.sample(tiled,float2(q.y*.23,q.x*.013)).g;
-        mul=float3(.60,.62,.64)*(.80+.24*broad.g+.20*fine.r)*(.86+.28*wear);
+        mul=float3(.35,.36,.37)*(.80+.24*broad.g+.20*fine.r)*(.86+.28*wear);
         mul*=1.-.55*(1.-smoothstep(.004,.006+px,joint))*saturate(1.6-px*30.);
         mul*=1.+.34*(1.-smoothstep(.002,.004+px,crack))*saturate(1.4-px*60.)*smoothstep(.45,.62,noises.sample(tiled,p*.019+.3).b);
         m.d.z=mix(m.d.z,.42,.55+.35*wear);
@@ -631,6 +631,7 @@ Skin solid(float3 P,float3 N,float2 uv,int data,float3 tint,constant Frame &f,te
     else if(finish==4){s.rough=.03;s.f0=.08;s.albedo*=.25;}
     else if(finish==5)s.emit=c*mix(.55,9.,night);
     else if(finish==6)s.rough=.7;
+    else if(finish==17){s.rough=.86;s.f0=.018;} // rubber swallows light
     else if(finish==16){s.emit=s.albedo*mix(.34,.42,night);s.albedo=float3(0.);s.rough=.03;s.f0=.055;} // seen through a shop window
     else if(finish==8){s.emit=c*mix(1.3,1.,night);s.albedo=float3(.02);s.rough=.2;}
     else if(finish==10||finish==12){s.emit=c*1.3*(finish==12?f.boreLight.y:1.);s.albedo=float3(.02);} // tubes of the tunnel
@@ -869,10 +870,11 @@ Skin spinning(Skin s,float2 q,float3 how){
         disc=mix(float3(how.y),float3(.004),holes);
     }else{
         if(r<.172||r>.69)return s;
-        float arms=.90-.66*saturate((r-.18)/.516);
-        float3 gap=r<.52?float3(.050,.053,.057):float3(.010);
+        float arms=.70-.57*saturate((r-.18)/.46); // the share of a turn that spokes take, less and less towards the rim
+        float3 gap=mix(float3(.026,.027,.029),float3(.006),smoothstep(.49,.55,r));
         if(how.y<-1.5&&abs(q.x)<.156/how.z&&abs(q.y*how.z-.154)<.043)gap=float3(.24,.005,.002); // the brake caliper
-        disc=mix(gap,float3(.28,.30,.32),arms);
+        // The edges of the spokes face up and down the turn, so the disc shines most above and below its middle.
+        disc=mix(gap,float3(.28,.30,.32)*(.50+1.05*sq(q.x/r)),arms);
     }
     s.albedo=mix(s.albedo,disc,blur);s.rough=mix(s.rough,.36,blur);
     if(blur>.3)s.f0=-.85;
@@ -927,6 +929,7 @@ Posed actorPose(Vertex a,device const Actor &o,constant Rig &rig){
         p.x-=.085*min(1.f,t*4.);
         p.z+=((part-9)%2==0?-.56:.56)*smoothstep(.15,1.,t);
     }else if(part==14&&o.open.x+o.open.y>0.)p.y=min(p.y,.27f);
+    if(part==7&&a.p.w==58.)p.y=min(p.y,mix(1.42f,.80f,o.open.z)); // the driver's window, let down
     if(part==7||part==8){
         float4 h=rig.hinge[part-7];
         float t=o.open[part-7]*1.12*h.w,s=sin(t),c=cos(t);
@@ -1426,7 +1429,14 @@ float4 sitter(float3 p,float3 r,float3 head,float3 shirt,float3 skin,float3 hair
     }
     return float4(c*light*(.50+.30*n.y+.28*abs(n.x)+.12*max(-n.z,0.f)),best<9.e3?1.:0.);
 }
-float3 carCabin(float3 p,float3 r,int model,float seed,bool driven,float3 inside,float3 outside){
+// What lies beyond a car, before a ray has looked.
+float3 beyond(float3 r,Tube t,constant Frame &f){
+    float3 up=irradiance(float3(0.,1.,0.),f),beam=sunWhite(f)*max(f.sun.y,0.f)*f.sun.w;
+    if(t.within>0.)return tubeLight(t,float3(0.,1.,0.),f)*.32+up*tubeSky(t,float3(0.,1.,0.));
+    return mix((up+beam)*.17,up*1.35,smoothstep(-.02,.30,r.y))+float3(1.,.72,.42)*(f.live.x<.5?f.forward.w:f.beam.w)*.03;
+}
+// The inside of a car, and in the fourth number how much of a ray leaves it again by the far windows.
+float4 carCabin(float3 p,float3 r,int model,float seed,bool driven,bool mine,float3 inside){
     Cab b=cabOf(model);
     float3 lo=float3(-b.half_,b.floor_,b.front),hi=float3(b.half_,b.roof,b.back);
     float3 to=(select(lo,hi,r>0.)-p)/select(max(r,1.e-4f),min(r,-1.e-4f),r<0.);
@@ -1436,22 +1446,25 @@ float3 carCabin(float3 p,float3 r,int model,float seed,bool driven,float3 inside
     float open=smoothstep(b.belt-.02,b.belt+.03,q.y)*(1.-smoothstep(b.roof-.10,b.roof-.05,q.y));
     if(t==to.x)open*=smoothstep(.030,.055,abs(q.z-(b.seat-.03)))*(1.-smoothstep(b.back-.34,b.back-.22,q.z));
     else if(t!=to.z)open=0.;
-    float3 c=mix(inside*float3(.045,.046,.050),outside*.27,open);
+    float3 c=inside*float3(.045,.046,.050)*(1.-open);
     float3 cloth=inside*mix(float3(.040,.042,.046),float3(.16,.14,.11),step(.7,fract(seed*7.3)));
     for(int i=0;i<4;i++){
         float side=i%2==0?.37:-.37,row=i<2?b.seat:b.seat+.86;
         if(i>=2&&b.back<b.seat+.9)break;
-        float seat=max(seatOcclusion(p,r,float3(side,b.belt-.05,row),float3(.24,.30,.10)),seatOcclusion(p,r,float3(side,b.belt+.30,row+.02),float3(.13,.10,.07)));
-        c=mix(c,cloth,seat*step(0.,dot(float3(side,b.belt,row)-p,r)));
+        // The bench at the back reaches from door to door.
+        float seat=max(i<2?seatOcclusion(p,r,float3(side,b.belt-.05,row),float3(.24,.30,.10)):seatOcclusion(p,r,float3(0.,b.belt-.08,row),float3(.62,.27,.10)),seatOcclusion(p,r,float3(side,b.belt+.245,row+.03),float3(.135,.062,.045)));
+        seat*=step(0.,dot(float3(side,b.belt,row)-p,r));
+        c=mix(c,cloth,seat);open*=1.-seat;
         float who=fract(seed*13.7+float(i)*.379);
         if(driven&&(i==0||who<(i==1?.34:.12))){
             float3 h=hash32(float2(seed*311.,float(i)*3.1)),shirt=mix(float3(dot(h,float3(.333))),h,.35)*.40+.03,skin=mix(float3(.36,.21,.14),float3(.10,.055,.035),fract(who*5.3));
             float3 hair=mix(float3(.026,.018,.013),float3(.095,.058,.032),step(.55,fract(who*9.7)))*(fract(who*17.3)>.88?2.6:1.);
+            if(mine){shirt=float3(.055,.105,.145);skin=float3(.40,.25,.18);hair=float3(.42,.30,.14);} // the player's own looks
             float4 someone=sitter(p,r,float3(side,b.belt+.29,row-.13),shirt*.55,skin*.9,hair,inside);
-            c=mix(c,someone.rgb,someone.a);
+            c=mix(c,someone.rgb,someone.a);open*=1.-someone.a;
         }
     }
-    return c;
+    return float4(c,open);
 }
 float3 busCabin(float3 p,float3 r,float nose,float seed,bool lit,float3 inside,float3 outside,float3 lamp){
     float3 lo=float3(-1.20,.42,nose+.30),hi=float3(1.20,2.45,nose+20.);
@@ -1493,10 +1506,8 @@ Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,Tube t,constant Frame 
     int model=int(info.x+.5),flags=int(info.z+.5);
     float3 r=unit(ray),up=irradiance(float3(0.,1.,0.),f),beam=sunWhite(f)*max(f.sun.y,0.f)*f.sun.w;
     float night=f.live.x<.5?f.forward.w:f.beam.w;
-    float3 street=(up+beam)*.17,sky=up*1.35;
-    float3 outside=mix(street,sky,smoothstep(-.02,.30,r.y))+float3(1.,.72,.42)*night*.03;
-    float3 inside=up*.27+beam*.13+float3(.010,.009,.008)*night;
-    if(t.within>0.){float3 lamps=tubeLight(t,float3(0.,1.,0.),f),open=up*tubeSky(t,float3(0.,1.,0.));outside=lamps*.32+open;inside=lamps*.22+open*.3;}
+    float3 outside=beyond(r,t,f),inside=up*.27+beam*.13+float3(.010,.009,.008)*night;
+    if(t.within>0.)inside=tubeLight(t,float3(0.,1.,0.),f)*.22+up*tubeSky(t,float3(0.,1.,0.))*.3;
     Skin s=plainSkin(float3(0.),N,.03);
     s.f0=.05;
     float3 c;float tint=.80;
@@ -1504,8 +1515,10 @@ Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,Tube t,constant Frame 
         c=busCabin(at,r,info.w,info.y,(flags&64)!=0,inside*mix(.24,1.,night),outside*mix(.62,1.,night),float3(1.,.95,.86)*mix(.30,.62,night));
         tint=model==6?.55:.75;
     }else{
-        c=carCabin(at,r,model,info.y,(flags&32)!=0,inside,outside);
+        float4 cab=carCabin(at,r,model,info.y,(flags&32)!=0,(flags&256)!=0,inside);
         tint=mix(.74,.34,smoothstep(.26,.40,at.z));
+        s.albedo.r=cab.a*tint*.36; // the light behind the car is added with a ray, see lit() in perth.metal
+        c=cab.rgb;
     }
     s.emit=c*tint;
     return s;

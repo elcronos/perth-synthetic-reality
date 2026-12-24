@@ -45,6 +45,10 @@ class Course {
         }
         rules[count++] = {n, simd_dot(n, mine + change * share), false};
     }
+    // Somebody in front who goes the same way: no faster than this towards f.
+    void behind(P f, float most) {
+        if (count < room) rules[count++] = {-f, -most, false};
+    }
     // Something that does not move. away: the direction from it to here. free: metres left before touching it.
     void wall(P away, float free) {
         if (count < room) rules[count++] = {away, std::min(.9f, -free / .45f), true};
