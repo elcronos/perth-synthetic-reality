@@ -545,7 +545,13 @@ struct Engine {
             for (F4 l : lights)
                 if (l.w > .9f)
                     lit.push_back(street::P{l.x, l.z});
-            streets->build(solid, marks, fine, posts, lit);
+            vector<street::Furniture::Stand> cars;
+            for (auto &c : world->parked)
+                cars.push_back({street::P{c.x, c.z}, c.yaw});
+            vector<street::Furniture::Bay> bays;
+            for (auto &b : world->markings)
+                bays.push_back({b.centre, b.direction, b.length, b.width});
+            streets->build(solid, marks, fine, posts, lit, cars, bays);
             lights.insert(lights.end(), streets->lights.begin(), streets->lights.end());
             staticVertexCount += solid.size() + marks.size() + fine.size();
         }

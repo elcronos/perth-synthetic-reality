@@ -82,6 +82,12 @@ struct World {
     Car player;
     Signals signals;
     std::vector<Car> traffic, parked, kerbside;
+    struct Bay {
+        Point centre, direction;
+        float length, width;
+        int segment;
+    };
+    std::vector<Bay> markings; // surveyed bays at the kerb
 
   private:
     struct Grid {
@@ -137,12 +143,6 @@ struct World {
     static constexpr float tile = 16, padding = 8;
     int cols = 0, rows = 0;
     std::vector<std::vector<int>> tiles;
-    struct Bay {
-        Point centre, direction;
-        float length, width;
-        int segment;
-    };
-    std::vector<Bay> markings;
     std::unordered_map<int, std::vector<int>> parkedTiles;
     int tileX(float x) const { return int(floorf((x - grid.x) / tile)); }
     int tileZ(float z) const { return int(floorf((z - grid.z) / tile)); }

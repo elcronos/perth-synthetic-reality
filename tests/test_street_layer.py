@@ -170,6 +170,16 @@ def test_tunnel_is_whole_and_wide_enough():
         assert step.min() > 0 and step.max() < 7.5 and (rise / step).max() < 0.11
 
 
+def test_tunnel_road_has_no_waves():
+    tunnel = load("tunnel")
+    for first, count in tunnel["bore"]:
+        left, right, along = np.split(tunnel["row"][first : first + count], [3, 6], axis=1)
+        way = along[:, 0]
+        slope = np.diff((left[:, 2] + right[:, 2]) / 2) / np.diff(way)
+        inside = (way[1:-1] > 25) & (way[1:-1] < way[-1] - 25)
+        assert np.abs(np.diff(slope))[inside].max() < 0.009  # between two pieces of five metres
+
+
 def test_blackletter_signs():
     pack = load("blackletter")
     codes = pack["codes"].ravel()

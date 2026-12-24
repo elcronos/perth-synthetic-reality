@@ -481,6 +481,8 @@ void growGrove(motor::Streets &detail) {
                 return true;
         return false;
     });
+    for (auto &v : street::Scene::views)
+        grove->keepView(g, {v.x, g.surface(v.x, v.z) + 1.3f, v.z}, v.from, v.to);
     for (auto &t : grove->trees) {
         int kind = int(t.look.w) / street::Grove::variants;
         if (kind < street::Grove::Shrub)

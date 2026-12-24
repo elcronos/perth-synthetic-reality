@@ -17,7 +17,7 @@ struct Actor {
     simd_float4 spin, drop; // roll and suspension of each wheel
     simd_float4 open;   // right door, left door, front and centre bus doors, each 0 to 1
     simd_float4 was, wasTurn; // place and orientation one frame ago
-    simd_float4 spare;
+    simd_float4 rate;   // how fast each wheel turns, radians a second
     simd_float4 dentAt[4], dentBy[4];
 };
 static_assert(sizeof(Actor) == 288);
@@ -931,8 +931,12 @@ inline Model buildModel(int type) {
     }
     const Machine &k = fleet()[size_t(type)];
     for (int i = 0; i < 4; ++i) { const Hub &h = k.hubs[size_t(i)]; m.hub[i] = simd_float4{h.at.x, h.at.y, h.at.z, h.radius}; }
-    m.hinge[0] = simd_float4{.90f, 0, -.865f, 1};
-    m.hinge[1] = simd_float4{-.90f, 0, -.865f, -1};
+    // The hinges have no use for a height. It holds how far out the faces of the spokes stand, or 0 for a steel wheel, and
+    // the shade of that steel.
+    float face = 0;
+    if (type <= Ute) for (auto &v : full) if (int(v.vx + .5f) == WheelPart + 1 && fabsf(hypotf(v.y - m.hub[1].y, v.z - m.hub[1].z) / m.hub[1].w - .18f) < .012f) face = std::max(face, v.x - .003f);
+    m.hinge[0] = simd_float4{.90f, face, -.865f, 1};
+    m.hinge[1] = simd_float4{-.90f, type == Van ? .21f : .49f, -.865f, -1};
     m.mesh[1] = build::coarse(full, type < Van ? .075f : .11f);
     m.mesh[2] = build::coarse(full, type < Van ? .19f : .26f);
     return m;

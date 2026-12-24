@@ -104,14 +104,17 @@ struct Ground {
     }
 
   private:
-    // Kerbs, soft shoulders and beaches: a cross-section swept along the boundary of the road or river.
+    // Kerbs, soft shoulders, beaches and the slopes from driveways up into car parks: a cross-section swept along the
+    // boundary of the road or river.
     void edge(Mesh &out, const Pack::Array<uint16_t> &line, const int32_t *run, float ox, float oz) const {
         struct Row { float across, up; bool atRoad; };
         static const std::vector<Row> profile[] = {
             {{0, -.06f, true}, {.006f, -.022f, false}, {.026f, 0, false}, {.15f, .017f, false}},
             {{-.05f, -.02f, true}, {.75f, .02f, false}},
             {},
-            {{-7, -2, true}, {-2.2f, -.95f, true}, {.5f, .02f, false}}};
+            {{-7, -2, true}, {-2.2f, -.95f, true}, {.5f, .02f, false}},
+            {},
+            {{-1.5f, .004f, true}, {.03f, .004f, false}}};
         const auto &rows = profile[run[2]];
         if (rows.empty() || run[4] < 2)
             return;
@@ -145,6 +148,7 @@ struct Ground {
                 auto corner = [&](size_t j, const Row &row, float w) -> Vert {
                     P q = p[j] + side[j] * row.across;
                     float y = (row.atRoad ? road(p[j].x, p[j].y) : paving(p[j].x, p[j].y)) + row.up;
+                    if (run[2] == 5) return {q.x, y, q.y, float(Earth), 0, 1, 0, float(Road), q.x, q.y}; // asphalt
                     return {q.x, y, q.y, float(Kerb), 0, 1, 0, float(run[2] * 4 + k), at[j], w};
                 };
                 size_t to = last == 2 && k == 1 && !fine ? rows.size() - 2 : k + 1;

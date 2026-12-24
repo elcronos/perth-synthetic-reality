@@ -145,6 +145,30 @@ class Grove {
             }
     }
 
+    // Below a lookout trees stay under the line of sight. Those that would have to be mere stumps make room for low heath
+    // in the bush, and for grass on a lawn.
+    void keepView(const Ground &g, V eye, float from, float to) {
+        std::erase_if(trees, [&](Tree &t) {
+            const float x = t.at.x - eye.x, z = t.at.z - eye.z, far = hypotf(x, z);
+            if (far > 170) return false;
+            float way = atan2f(x, -z) * 180 / pi;
+            if (way < 0) way += 360;
+            // A crown at the edge of the opening may reach into it.
+            const Model &m = models[size_t(t.look.w)];
+            const float wide = far > 1 ? atanf(m.half * t.at.w / far) * 180 / pi * .6f : 180;
+            if (way < from - wide || way > to + wide) return false;
+            const float room = eye.y - .09f * far - t.at.y, high = m.high * t.at.w;
+            if (high <= room) return false;
+            if (room < 1.1f || room < .3f * high) {
+                if ((g.coverAt(t.at.x, t.at.z) & 31) != Ground::Bush || room < .2f) return true;
+                t.look.w = float(Shrub * variants + int(t.look.w) % variants);
+                t.at.w = std::min(room, .7f + .5f * t.look.x / (2 * pi)) / models[size_t(t.look.w)].high;
+                return false;
+            }
+            t.at.w *= room / high;
+            return false;
+        });
+    }
     // Take out whatever the finished city shows to grow through the deck of a bridge, a ramp or a jetty, or in a lane.
     size_t clearWays(const Ground &g, const Floor &floor, const Ways &ways, Obstacles &things) {
         return std::erase_if(trees, [&](const Tree &t) {

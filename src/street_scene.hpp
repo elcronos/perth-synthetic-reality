@@ -2,6 +2,7 @@
 #include "street_buildings.hpp"
 #include "street_court.hpp"
 #include "street_landmarks.hpp"
+#include "street_malls.hpp"
 #include "street_furniture.hpp"
 #include "street_sky.hpp"
 #include "street_tunnel.hpp"
@@ -54,6 +55,10 @@ struct Scene {
     Floor floor;
     Obstacles obstacles;
     std::vector<simd_float3> clearings; // lawns that no tree stands on: x, z, radius
+    // The lookouts of Kings Park, on the lawn of the State War Memorial and off Fraser Avenue, at Jacob's Ladder, Two Rivers
+    // and Mount Eliza. The trees below them leave this part of the horizon open, in degrees from north.
+    struct View { float x, z, from, to; };
+    static constexpr View views[] = {{-988, 84, 44, 128}, {-967, -294, 58, 126}, {-858, -464, 60, 135}, {-1325, 252, 50, 150}, {-1383, 380, 60, 170}};
     std::vector<Shop> shops;
     std::vector<Building> buildings = loadBuildings(buildingPack, shops);
     Font font;
@@ -249,8 +254,9 @@ struct Scene {
         }
     }
     // Three meshes by how far they stay useful: solid always, marks for a few blocks, fine close up.
-    // known: posts placed by the older street layer, and the lamps among them.
-    void build(Mesh &solid, Mesh &marks, Mesh &fine, const std::vector<P> &known, const std::vector<P> &lit = {}) {
+    // known: posts placed by the older street layer, and the lamps among them. cars: those that stand in car parks.
+    // bays: those at the kerb.
+    void build(Mesh &solid, Mesh &marks, Mesh &fine, const std::vector<P> &known, const std::vector<P> &lit = {}, const std::vector<Furniture::Stand> &cars = {}, const std::vector<Furniture::Bay> &bays = {}) {
         struct Skip {
             const Scene &s;
             bool operator()(float x, float z) const { return s.corridor(x, z) || !s.ground.inside(x, z, 3); }
@@ -281,6 +287,8 @@ struct Scene {
         obstacles.posts.insert(obstacles.posts.end(), landmarks.posts.begin(), landmarks.posts.end());
         obstacles.posts.insert(obstacles.posts.end(), court.posts.begin(), court.posts.end());
         extras.markings(marks, skip);
+        extras.lots(marks, cars, skip);
+        extras.kerbside(marks, bays, skip);
         extras.streetLights(marks, lit, skip);
         // Barrack Street keeps its hand-made posts on the foreshore. They follow the same plan.
         extras.signalPosts(marks, [this](float x, float z) { return !ground.inside(x, z, 3) || (corridor(x, z) && x < 400); });
@@ -291,6 +299,7 @@ struct Scene {
         lights.insert(lights.end(), court.lights.begin(), court.lights.end());
         lights.insert(lights.end(), cuttings.begin(), cuttings.end());
         for (P p : known) obstacles.posts.push_back({p, .16f, -5, 60, 0});
+        Malls::bollards(fine, ground, floor, obstacles);
         obstacles.finish(ground.x0, ground.z0, ground.x1, ground.z1);
     }
     // The strip brings its own streets along, also where a bridge of the baked scene passes over it at their height.

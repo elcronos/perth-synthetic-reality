@@ -625,6 +625,8 @@ inline void arrow(CGContextRef ctx, CGFloat x, CGFloat y, CGFloat yaw) {
             hint(@"~", @"The car is in the river. Putting it back on the road.", h - 58);
         else if (s.overturned() && s.mode == Play::Driving)
             hint(@"R", @"Put the car back on its wheels", h - 58);
+        else if (s.closed && std::abs(s.life.car.speed()) < 3)
+            hint(@"E", [NSString stringWithFormat:@"No cars in %s. Get out and walk", s.closed], h - 58);
         else if (offer)
             hint(@"E", offer, h - 58);
         else if (s.mode == Play::Flying && s.clock < 40)

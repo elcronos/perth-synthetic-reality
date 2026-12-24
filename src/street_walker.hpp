@@ -1,8 +1,9 @@
 #pragma once
+#include "street_avoid.hpp"
 #include "street_physics.hpp"
 
 namespace street {
-// The player on foot: a capsule that steps over kerbs, slides along walls, and gives way to vehicles.
+// The player on foot: a capsule that steps over kerbs, slides along walls, bumps into people and gives way to vehicles.
 struct Walker {
     V p{0, 0, 0}, v{0, 0, 0};
     float facing = 0;     // which way the body points
@@ -15,12 +16,16 @@ struct Walker {
     static constexpr float radius = .27f, height = 1.76f, eye = 1.64f;
 
     struct Want { P go{0, 0}; bool run = false, jump = false; };
+    static constexpr float walking = 1.7f, sprint = 5.4f;
+    struct Bump { int id; P n; float into; }; // into whom, in which direction, and how fast
+    std::vector<Bump> bumps;                  // of this step
 
-    void step(const Floor &floor, const Obstacles &things, const std::vector<Vehicle *> &bodies, Want w, float dt) {
+    void step(const Floor &floor, const Obstacles &things, const std::vector<Vehicle *> &bodies, const std::vector<Bystander> &people, Want w, float dt) {
         blow = landed = 0;
+        bumps.clear();
         down = std::max(0.f, down - dt);
         float size = simd_length(w.go);
-        P want = size > 1e-3f && down <= 0 ? w.go / std::max(1.f, size) * (w.run ? 5.4f : 1.7f) : P{0, 0};
+        P want = size > 1e-3f && down <= 0 ? w.go / std::max(1.f, size) * (w.run ? sprint : walking) : P{0, 0};
         P flat{v.x, v.z};
         flat += (want - flat) * (1 - expf(-dt * (down > 0 ? 3.f : grounded ? 10.f : 1.2f)));
         v.x = flat.x;
@@ -28,7 +33,7 @@ struct Walker {
         if (w.jump && grounded && down <= 0) { v.y = 3.9f; grounded = false; }
         int n = std::max(1, int(ceilf(simd_length(flat) * dt / .09f)));
         float h = dt / n;
-        for (int i = 0; i < n; ++i) move(floor, things, bodies, h);
+        for (int i = 0; i < n; ++i) move(floor, things, bodies, people, h);
         pace = hypotf(v.x, v.z);
         if (grounded) gait += pace * dt;
         if (size > .05f && down <= 0) facing += remainderf(yawTo(w.go) - facing, 2 * pi) * (1 - expf(-dt * 9));
@@ -36,9 +41,10 @@ struct Walker {
     static float yawTo(P d) { return atan2f(d.x, -d.y); }
 
   private:
-    void move(const Floor &floor, const Obstacles &things, const std::vector<Vehicle *> &bodies, float h) {
+    void move(const Floor &floor, const Obstacles &things, const std::vector<Vehicle *> &bodies, const std::vector<Bystander> &people, float h) {
         P from{p.x, p.z}, to = from + P{v.x, v.z} * h;
         for (int pass = 0; pass < 3; ++pass) {
+            for (auto &q : people) meet(q, to);
             things.near(to, radius + .1f,
                 [&](const Obstacles::Wall &w, int) {
                     if (p.y + .45f > w.high || p.y + height < w.low) return;
@@ -80,6 +86,19 @@ struct Walker {
         float l = simd_length(d);
         if (l >= reach) return;
         to = l > 1e-4f ? from + d / l * reach : from + P{reach, 0};
+    }
+    // Nobody walks through anybody. Two people of the same weight share the speed at which they met.
+    void meet(const Bystander &q, P &to) {
+        P d = to - q.at;
+        const float l = simd_length(d);
+        if (l >= 2 * bodyRadius || fabsf(q.y - p.y) > 1.3f) return;
+        d = l > 1e-4f ? d / l : heading(facing + pi);
+        to = q.at + d * (2 * bodyRadius);
+        const float into = simd_dot(q.v - P{v.x, v.z}, d);
+        if (into <= .02f) return;
+        v.x += d.x * into * .55f; v.z += d.y * into * .55f;
+        for (auto &b : bumps) if (b.id == q.id) { if (into > b.into) b = {q.id, -d, into}; return; }
+        bumps.push_back({q.id, -d, into});
     }
     void against(const Vehicle &b, P &to) {
         const Machine &m = *b.machine;

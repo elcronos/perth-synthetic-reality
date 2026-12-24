@@ -35,6 +35,7 @@ class Life {
     int ridden = 0;              // bus with the player on board, or 0
     float sight = 620;           // how far away vehicles are still drawn
     V personAt{0, 0, 0}, personV{0, 0, 0};
+    P personWish{0, 0};          // where the player wants to walk, even if somebody is in the way
 
     explicit Life(Scene &s) : scene(s), traffic(s.network, s.signals, s.floor) {
         physics.floor = &s.floor;
@@ -161,7 +162,7 @@ class Life {
         crowd.viewer = viewer;
         crowd.look = look;
         crowd.others.clear();
-        if (person) crowd.others.push_back({P{personAt.x, personAt.z}, P{personV.x, personV.z}, .27f});
+        if (person) crowd.others.push_back({P{personAt.x, personAt.z}, P{personV.x, personV.z}, personWish, personAt.y});
         crowd.update(dt);
         // Only things near something dynamic can collide.
         moving.clear();
@@ -286,7 +287,16 @@ class Life {
             if (troupe.empty() || troupe.back().figure * 8 + troupe.back().lod != items[i].key) troupe.push_back({items[i].key / 8, items[i].key % 8, i, 0});
             ++troupe.back().count;
             int go = q.running > .5f ? int(Figures::Run) : q.walk;
-            figures.pose(figures.figures[size_t(q.figure)], q.idle, q.idleAt, go, q.stride, q.moving, &bones[i * Figures::joints * 3]);
+            simd_float4 *rows = &bones[i * Figures::joints * 3];
+            figures.pose(figures.figures[size_t(q.figure)], q.idle, q.idleAt, go, q.stride, q.moving, rows);
+            if (simd_length_squared(q.sway) > 4e-6f) { // somebody who was pushed leans over their feet
+                const float c = cosf(q.yaw), s = sinf(q.yaw), x = q.sway.x * c + q.sway.y * s, z = q.sway.y * c - q.sway.x * s;
+                for (int j = 0; j < Figures::joints; ++j) {
+                    simd_float4 *r = rows + j * 3;
+                    const simd_float4 a = r[0], b = r[1], e = r[2];
+                    r[0] = a + b * x; r[1] = b - a * x - e * z; r[2] = e + b * z;
+                }
+            }
             bodies.push_back({simd_float4{q.p.x, q.p.y, q.p.z, q.yaw}, simd_float4{float(q.figure + 64 * wardrobe[size_t(q.figure)] + 1024 * figures.figures[size_t(q.figure)].uniform), float(i * Figures::joints * 3), q.lean, floorf(q.seed * 999) + q.height * .5f}, {}});
             auto &b = bodies.back();
             b.was = q.drawn.w > 100 || simd_distance(q.drawn.xyz, b.place.xyz) > 3 ? b.place : q.drawn;
@@ -380,7 +390,7 @@ class Life {
         a.turn = simd_float4{v.q.x, v.q.y, v.q.z, v.q.w};
         a.paint = simd_float4{paint.x, paint.y, paint.z, float(flags)};
         a.accent = simd_float4{accent.x, accent.y, accent.z, seed};
-        for (size_t i = 0; i < std::min<size_t>(4, v.wheels.size()); ++i) { a.spin[int(i)] = v.wheels[i].angle; a.drop[int(i)] = v.wheels[i].squash; }
+        for (size_t i = 0; i < std::min<size_t>(4, v.wheels.size()); ++i) { a.spin[int(i)] = v.wheels[i].angle; a.drop[int(i)] = v.wheels[i].squash; a.rate[int(i)] = fabsf(v.wheels[i].spin); }
         a.open = open;
         for (size_t i = 0; i < std::min<size_t>(4, v.dents.size()); ++i) {
             const Dent &d = v.dents[i];

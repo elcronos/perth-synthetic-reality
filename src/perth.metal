@@ -374,7 +374,8 @@ fragment Surface materials(Interpolants in [[stage_in]],texture2d<float> map [[t
             s=plainSkin(paint,N,.66);
         }else if(m==62){s=plainSkin(float3(0.),N,1.);s.emit=paint*in.code;}
         else s=solid(p,N,uv,data,paint,f,layerColour,layerDetail,noises);
-        if(m==51&&in.wall.x<-500.){
+        if(m==51&&in.wall.x<-1500.)s=spinning(s,uv,in.wall.yzw);
+        else if(m==51&&in.wall.x<-500.){
             // Daylight comes into a bus through its windows: little of it reaches the floor and the ceiling.
             float high=in.wall.y;
             s.ao*=mix(.26,.70,smoothstep(.45,1.50,high))*(1.-.40*smoothstep(1.95,2.44,high));

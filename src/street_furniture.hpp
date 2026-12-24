@@ -232,6 +232,72 @@ struct Furniture {
         }
     }
 
+    struct Stand { P at; float yaw; };
+    struct Bay { P at, way; float length, width; };
+    // Bays at the kerb, where the City of Perth has measured them: a bar across both ends, and the corners.
+    template <class Skip> void kerbside(Mesh &out, const std::vector<Bay> &bays, Skip skip) const {
+        for (auto &b : bays) {
+            if (skip(b.at.x, b.at.y)) continue;
+            const P l = leftOf(b.way);
+            auto bar = [&](P at, P a, P c) {
+                const float y = ground.surface(at.x, at.y);
+                patch(out, at - a + c, at + a + c, at + a - c, at - a - c, y, y, {.93f, .93f, .90f}, .36f);
+            };
+            for (float end : {-1.f, 1.f}) {
+                const P edge = b.at + b.way * (end * b.length / 2);
+                bar(edge, l * (b.width / 2), b.way * .045f);
+                for (float side : {-1.f, 1.f}) bar(edge + l * (side * b.width / 2) - b.way * (end * .28f), b.way * .28f, l * .045f);
+            }
+        }
+    }
+    // The lines between the bays of a car park, worked out from the cars that stand in it.
+    template <class Skip> void lots(Mesh &out, const std::vector<Stand> &cars, Skip skip) const {
+        struct Line { P at, way; };
+        std::vector<Line> drawn;
+        auto line = [&](P at, P way) {
+            for (auto &q : drawn) if (simd_distance_squared(q.at, at) < 1.3f * 1.3f && fabsf(simd_dot(q.way, way)) > .9f) return;
+            drawn.push_back({at, way});
+            const P n = leftOf(way) * .045f;
+            for (float s = -2.7f; s < 2.6f; s += 1.35f) {
+                const P a = at + way * s, b = a + way * 1.35f;
+                auto tar = [&](P p) { const int c = ground.coverAt(p.x, p.y); return (c & 31) == Ground::Lot || (c & Ground::OnRoad); };
+                if (skip(a.x, a.y) || skip(b.x, b.y) || !tar(a) || !tar(b)) continue;
+                patch(out, a + n, b + n, b - n, a - n, ground.surface(a.x, a.y), ground.surface(b.x, b.y), {.93f, .93f, .90f}, .36f);
+            }
+        };
+        // Only cars that stand side by side tell where the bays are.
+        std::vector<bool> row(cars.size());
+        for (size_t i = 0; i < cars.size(); ++i)
+            for (auto &o : cars) {
+                const P d = o.at - cars[i].at, f = heading(cars[i].yaw);
+                const float across = fabsf(simd_dot(d, leftOf(f)));
+                if (across > 1.7f && across < 6.2f && fabsf(simd_dot(d, f)) < 1.6f && fabsf(simd_dot(heading(o.yaw), f)) > .97f) { row[i] = true; break; }
+            }
+        for (auto &c : cars) {
+            const P f = heading(c.yaw), l = leftOf(f);
+            for (float side : {1.f, -1.f}) {
+                const Stand *next = nullptr;
+                float gap = 12;
+                for (auto &o : cars) {
+                    if (!row[size_t(&c - cars.data())] && !row[size_t(&o - cars.data())]) continue;
+                    const P d = o.at - c.at;
+                    const float across = simd_dot(d, l) * side;
+                    if (across < 1.7f || across > gap || fabsf(simd_dot(d, f)) > 1.6f || fabsf(simd_dot(heading(o.yaw), f)) < .97f) continue;
+                    next = &o;
+                    gap = across;
+                }
+                if (!next) { if (row[size_t(&c - cars.data())]) line(c.at + l * (side * 1.32f), f); continue; }
+                // The room between two cars holds as many empty bays as fit.
+                P way = heading(next->yaw);
+                if (simd_dot(way, f) < 0) way = -way;
+                const int lines = std::max(1, int(gap / 2.45f));
+                for (int k = 0; k < lines; ++k) {
+                    const float u = (float(k) + .5f) / float(lines);
+                    line(c.at + (next->at - c.at) * u, simd_normalize(f + (way - f) * u));
+                }
+            }
+        }
+    }
     template <class Skip> void markings(Mesh &out, Skip skip) const {
         V white{.93f, .93f, .90f};
         // Lines run on past a side street, but stop at signals and where the street itself gives way.

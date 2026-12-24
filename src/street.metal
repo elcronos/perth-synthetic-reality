@@ -851,9 +851,34 @@ float3 afterDark(float3 p,float3 n,float3 d,float3 flat_,float3 f0,float rough,f
     return (flat_*light*(.35+.65*shade)/pi*1.15+f0*sum*.6)*night*.80;
 }
 // Vehicles --------------------------------------------------------------------------------------
+// A wheel that turns faster than the eye can follow: spokes and gaps run together into a disc. q is the place on it in
+// radii, up and to the rear. how holds its speed, the shade of its steel (or -2 for spokes in front, -1 behind) and its
+// radius.
+Skin spinning(Skin s,float2 q,float3 how){
+    float r=length(q),blur=smoothstep(5.,24.,how.x);
+    if(blur<=0.)return s;
+    float3 disc;
+    if(how.y>0.){
+        // A steel rim with ten holes.
+        float d=r-.475,holes=20.*sqrt(max(.055*.055-d*d,0.))/(6.283*.475);
+        if(holes<=0.)return s;
+        disc=mix(float3(how.y),float3(.004),holes);
+    }else{
+        if(r<.172||r>.69)return s;
+        float arms=.90-.66*saturate((r-.18)/.516);
+        float3 gap=r<.52?float3(.050,.053,.057):float3(.010);
+        if(how.y<-1.5&&abs(q.x)<.156/how.z&&abs(q.y*how.z-.154)<.043)gap=float3(.24,.005,.002); // the brake caliper
+        disc=mix(gap,float3(.28,.30,.32),arms);
+    }
+    s.albedo=mix(s.albedo,disc,blur);s.rough=mix(s.rough,.36,blur);
+    if(blur>.3)s.f0=-.85;
+    return s;
+}
 // One vehicle, as street::Actor in street_vehicles.hpp lays it out.
-struct Actor {float4 place,turn,paint,accent,spin,drop,open,was,wasTurn,spare,dentAt[4],dentBy[4];};
-struct Rig {float4 hub[4],hinge[2];}; // wheel centres with their radius; hinges of the right and left door
+struct Actor {float4 place,turn,paint,accent,spin,drop,open,was,wasTurn,rate,dentAt[4],dentBy[4];};
+// Wheel centres with their radius; hinges of the right and left door. The second numbers of the hinges say how far out the
+// faces of the spokes stand, or 0 for steel wheels, and the shade of their steel.
+struct Rig {float4 hub[4],hinge[2];};
 struct Posed {float3 p,n,before;};
 float3 turned(float4 q,float3 v){float3 t=2.*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
 // Move the vertex with its part, dent it, then place the whole vehicle in the world.
@@ -882,6 +907,9 @@ Posed actorPose(Vertex a,device const Actor &o,constant Rig &rig){
         if(part<=4){
             float t=o.spin[k],s=sin(t),c=cos(t);
             q=float3(q.x,q.y*c+q.z*s,q.z*c-q.y*s);n=float3(n.x,n.y*c+n.z*s,n.z*c-n.y*s);
+            // Spokes that run together into a disc, see spinning(), lie in one plane.
+            float far=length(q.yz)/h.w,out=sign(h.x)*q.x,face=rig.hinge[0].y-abs(h.x);
+            if(rig.hinge[0].y>0.&&far>.172&&far<.69&&out>face-.06)q.x=sign(h.x)*mix(out,face,smoothstep(12.,24.,o.rate[k]));
         }
         if(k<2){
             float s=sin(o.place.w),c=cos(o.place.w);
@@ -934,7 +962,17 @@ vertex Interpolants actorVertex(uint i [[vertex_id]],uint k [[instance_id]],devi
         int which=int(a.c.w+.5);
         if(which==1)tint*=paint.xyz;
         else if(which==2)tint*=accent.xyz;
-        if((flags&128)!=0&&int(a.uv.z+.5)==13)o.wall=float4(-1000.,a.p.y,0.,0.); // inside a bus, at this height over the road
+        int part=int(a.uv.z+.5);
+        if((flags&128)!=0&&part==13)o.wall=float4(-1000.,a.p.y,0.,0.); // inside a bus, at this height over the road
+        if(part>=1&&part<=6){
+            // The place on the wheel in radii, up and to the rear, and how fast it turns.
+            int w=part<=4?part-1:part-5;
+            float4 h=rig.hub[w];
+            float t=part<=4?actors[k].spin[w]:0.,s=sin(t),c=cos(t);
+            float2 q=(a.p.yz-h.yz)/h.w;
+            o.uv=float2(q.x*c+q.y*s,q.y*c-q.x*s);
+            o.wall=float4(-2000.,actors[k].rate[w],rig.hinge[0].y>0.?(w<2?-2.:-1.):h.w<.44||w>1?rig.hinge[1].y:.21,h.w);
+        }
     }
     o.albedo=float4(tint,a.c.w);
     if(kind==58){

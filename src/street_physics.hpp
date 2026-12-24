@@ -220,6 +220,9 @@ class Physics {
         // Springs first: axle loads feed the tyres and the anti-roll bars.
         size_t n = m.hubs.size();
         V at[8], normal[8];
+        // What each wheel carries at rest: the axle nearer to the middle takes more.
+        const float before = -m.hubs.front().at.z, behind = m.hubs.back().at.z;
+        auto due = [&](const Hub &h) { return m.mass * gravity * (h.at.z < 0 ? behind : before) / (before + behind) / (float(n) / 2); };
         for (size_t i = 0; i < n; ++i) {
             Wheel &t = c.wheels[i];
             const Hub &h = m.hubs[i];
@@ -236,13 +239,13 @@ class Physics {
             t.road = hit.y;
             float gap = hit.found ? (top.y - hit.y) / std::max(.3f, up.y) - h.radius : 1e3f; // hub drop to touch the ground
             float squash = m.travel - gap; // zero at rest height
-            float before = t.squash;
+            const float last = t.squash;
             t.grounded = hit.found && squash > -.10f && up.y > .25f;
             t.squash = t.grounded ? std::clamp(squash, -.10f, .16f) : std::max(-.10f, t.squash - tick * 1.5f);
             normal[i] = hit.normal;
             at[i] = V{top.x, hit.y, top.z};
-            float rest = m.mass * gravity / n / m.rate; // sag that carries the car's own weight
-            const float sink = std::clamp((t.squash - before) / tick, -3.f, 3.f); // dampers give way to a sharp blow
+            const float rest = due(h) / m.rate; // sag that carries the car's own weight
+            const float sink = std::clamp((t.squash - last) / tick, -3.f, 3.f); // dampers give way to a sharp blow
             float force = t.grounded ? m.rate * (t.squash + rest) + m.damp * sink / (1 + .6f * fabsf(sink)) : 0;
             if (squash > .11f && t.grounded) force += 160000 * (squash - .11f); // bump stop
             t.load = std::max(0.f, force);
@@ -274,7 +277,7 @@ class Physics {
                 t.slipY += (-vy - sweep * t.slipY) * tick / (relax * 1.6f);
                 float ax = t.slipX / m.slipX, ay = t.slipY / m.slipY, total = sqrtf(ax * ax + ay * ay);
                 // Grip falls a little with load and past the peak.
-                float ideal = m.mass * gravity / n, mu = m.grip * (1.06f - .06f * t.load / ideal) * (t.surface ? .74f : 1.f);
+                float ideal = due(h), mu = m.grip * (1.06f - .06f * t.load / ideal) * (t.surface ? .74f : 1.f);
                 float x = std::min(total, 6.f), shape = sinf(1.55f * atanf(1.45f * x)) * (x > 1 ? 1 - .035f * (x - 1) : 1);
                 float force = mu * t.load * shape;
                 float fx = total > 1e-4f ? force * ax / total : 0, fy = total > 1e-4f ? force * ay / total : 0;

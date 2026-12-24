@@ -4,6 +4,8 @@
 #include "../src/street_trees.hpp"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
+#include <map>
 
 using namespace street;
 
@@ -511,6 +513,157 @@ static void checkPeople(Scene &s) {
     assert(noon > 100 && dawn < noon);
 }
 
+// Every wheel is drawn round its own axle. Otherwise it would jump about in its arch as it turns.
+static void checkWheels() {
+    float worst = 0;
+    int count = 0;
+    for (int type = 0; type < Classes; ++type) {
+        const Model m = buildModel(type);
+        for (int level = 0; level < 2; ++level) // the third is for the distance and keeps only a few corners of a wheel
+            for (int k = 0; k < 4; ++k) {
+                V low{99, 99, 99}, high = -low;
+                for (auto &v : m.mesh[level])
+                    if (int(v.vx + .5f) == WheelPart + k) low = simd_min(low, V{v.x, v.y, v.z}), high = simd_max(high, V{v.x, v.y, v.z});
+                if (low.y > high.y) continue;
+                worst = std::max(worst, hypotf((low.y + high.y) / 2 - m.hub[k].y, (low.z + high.z) / 2 - m.hub[k].z));
+                ++count;
+            }
+    }
+    printf("%d drawn wheels, at most %.1f mm off their axles\n", count, worst * 1000);
+    assert(count > 50 && worst < .004f);
+}
+
+// People look ahead and keep clear of each other, in the narrowest place of all and in the busiest.
+static void checkCrowd(Scene &s) {
+    Life l(s);
+    struct Place { const char *name; P at; double hour; };
+    for (auto &w : {Place{"London Court", {372, -575}, 12.6}, Place{"Hay Street Mall", {330, -640}, 12.3}}) {
+        l.setClock(day + w.hour * 3600);
+        l.traffic.viewer = l.crowd.viewer = w.at;
+        l.crowd.reach = 90;
+        l.traffic.clear();
+        l.traffic.populate();
+        l.crowd.clear();
+        l.crowd.populate();
+        std::map<std::pair<int, int>, float> closest;
+        double went = 0, meant = 0;
+        for (int i = 0; i < 60 * 26; ++i) {
+            l.setClock(day + w.hour * 3600 + i / 60.);
+            l.transit.update(1 / 60.f);
+            l.traffic.update(1 / 60.f);
+            l.crowd.update(1 / 60.f);
+            if (i < 360) continue;
+            std::vector<const Person *> in;
+            for (auto &q : l.crowd.people)
+                if (simd_distance(P{q->p.x, q->p.z}, w.at) < 45 && q->bus >= 0 && q->state != Person::Fallen) in.push_back(q.get());
+            for (size_t a = 0; a < in.size(); ++a) {
+                if (in[a]->state == Person::Going) went += simd_length(in[a]->v), meant += in[a]->pace;
+                for (size_t b = a + 1; b < in.size(); ++b) {
+                    const float d = simd_distance(P{in[a]->p.x, in[a]->p.z}, P{in[b]->p.x, in[b]->p.z});
+                    if (d > 1.6f || fabsf(in[a]->p.y - in[b]->p.y) > 1) continue;
+                    auto &c = closest.emplace(std::minmax(in[a]->id, in[b]->id), 9.f).first->second;
+                    c = std::min(c, d);
+                }
+            }
+        }
+        float least = 9;
+        for (auto &c : closest) least = std::min(least, c.second);
+        printf("%s: %zu pairs of people passed within 1.6 m, the closest at %.2f m, at %.0f%% of the pace they like\n", w.name, closest.size(), least, 100 * went / meant);
+        assert(closest.size() > 60 && least > .36f && went > .82 * meant);
+    }
+}
+
+// The player walks through London Court and through nobody in it. Who is run into sways, or falls if it was at a run.
+static void checkMeeting(Scene &s) {
+    Play p(s);
+    const P from{353.5f, -528}, to{391.5f, -621};
+    double t = day + 12.6 * 3600;
+    p.life.setClock(t);
+    auto pose = s.network.lane(s.network.links[size_t(s.network.nearest(from, 200, nullptr, nullptr).link)], 5, 0);
+    p.begin(pose.at, yawOf(pose.dir));
+    p.life.crowd.viewer = from;
+    p.life.crowd.populate();
+    p.mode = Play::Walking;
+    p.me = Walker{};
+    p.me.p = V{from.x, s.floor.height(from.x, from.y, s.ground.surface(from.x, from.y) + 1), from.y};
+    p.life.occupied = false;
+    Play::Input in;
+    std::map<int, float> closest;
+    int k = 0;
+    for (; k < 60 * 120 && simd_distance(P{p.me.p.x, p.me.p.z}, to) > 3; ++k) {
+        p.life.setClock(t += 1 / 60.);
+        in.ahead = 1;
+        p.yaw = yawOf(to - P{p.me.p.x, p.me.p.z}) * Play::turn;
+        p.tick(1 / 60.f, in);
+        for (auto &q : p.life.crowd.people) {
+            const float d = simd_distance(P{q->p.x, q->p.z}, P{p.me.p.x, p.me.p.z});
+            if (d < 1.6f && fabsf(q->p.y - p.me.p.y) < 1.2f && q->state != Person::Fallen) closest[q->id] = std::min(d, closest.count(q->id) ? closest[q->id] : 9.f);
+        }
+    }
+    float least = 9;
+    for (auto &c : closest) least = std::min(least, c.second);
+    printf("the player passed %zu people in London Court in %.0f s, the closest at %.2f m\n", closest.size(), k / 60., least);
+    assert(k < 60 * 80 && closest.size() > 8 && least > .36f);
+    // Two people who stand by themselves are pushed: one at a walk, one at a run.
+    auto &crowd = p.life.crowd;
+    crowd.clear();
+    crowd.limit = 0;
+    for (float into : {1.6f, 4.8f}) {
+        crowd.people.push_back(std::make_unique<Person>());
+        Person *q = crowd.people.back().get();
+        const int id = q->id = 1000001;
+        q->p = V{368, s.floor.height(368, -565, s.ground.surface(368, -565) + 1), -565};
+        q->state = Person::Standing;
+        q->stay = 1e6f;
+        const V stood = q->p;
+        float tilt = 0;
+        crowd.bump(id, P{1, 0}, into);
+        for (int i = 0; i < 90; ++i) { crowd.update(1 / 60.f); tilt = std::max(tilt, q->sway.x); }
+        const float moved = q->p.x - stood.x;
+        printf("pushed at %.1f m/s: tilted %.2f rad, moved %.2f m, %s\n", into, tilt, moved, q->state == Person::Fallen ? "fell" : "stayed on their feet");
+        if (into < 3) assert(q->state != Person::Fallen && tilt > .05f && tilt < .3f && moved > .05f && moved < 1.2f && fabsf(q->sway.x) < .03f);
+        else assert(q->state == Person::Fallen && moved > .3f);
+        crowd.clear();
+    }
+}
+
+// The malls and London Court are for people on foot. A car stops before them, whatever the pedal says, and can back away.
+static void checkMalls(Scene &s) {
+    int posts = 0;
+    for (auto &q : s.obstacles.posts) {
+        if (fabsf(q.radius - .105f) > .001f) continue;
+        ++posts;
+        float next = 99;
+        for (auto &o : s.obstacles.posts) if (&o != &q) next = std::min(next, simd_distance(o.at, q.at) - o.radius - q.radius);
+        assert(next < 1.7f); // no car fits between two bollards
+    }
+    assert(posts > 40);
+    Play p(s);
+    struct Try { const char *name; P from, to; };
+    for (auto &w : {Try{"London Court", {344, -503}, {353, -528}}, Try{"Hay Street Mall", {512, -591}, {440, -618}}, Try{"Murray Street Mall", {556, -713}, {480, -742}}}) {
+        const P way = simd_normalize(w.to - w.from);
+        double t = day + 3 * 3600;
+        p.life.setClock(t);
+        p.begin(V{w.from.x, s.ground.surface(w.from.x, w.from.y) + .3f, w.from.y}, yawOf(way));
+        p.life.traffic.agents.clear();
+        Play::Input in;
+        for (int k = 0; k < 60 * 12; ++k) {
+            p.life.setClock(t += 1 / 60.);
+            in.pedal = k > 30 ? 1 : 0;
+            p.tick(1 / 60.f, in);
+            p.life.traffic.agents.clear();
+            const V nose = p.life.car.world(V{0, 0, -2.f}); // the bumper may reach over the line
+            assert(!Malls::at(P{nose.x, nose.z}));
+        }
+        const V stopped = p.life.car.p;
+        assert(p.life.car.speed() < .1f && p.closed && !strcmp(p.closed, w.name));
+        in.pedal = -.6f;
+        for (int k = 0; k < 60 * 4; ++k) { p.life.setClock(t += 1 / 60.); p.tick(1 / 60.f, in); p.life.traffic.agents.clear(); }
+        assert(simd_distance(p.life.car.p, stopped) > 2);
+        printf("a car stops before %s, %.0f m on\n", w.name, simd_distance(P{stopped.x, stopped.z}, w.from));
+    }
+}
+
 static void checkPlay(Scene &s) {
     Play p(s);
     p.life.setClock(day + 10.5 * 3600);
@@ -621,6 +774,7 @@ static void checkTower(Scene &s) {
     for (P p : b->rings[0]) c += p / float(b->rings[0].size());
     float lawn = s.floor.height(c.x + 4, c.y - 4, b->base + 1), best = 0;
     std::vector<Vehicle *> nobody;
+    const std::vector<Bystander> alone;
     int climbs = 0;
     for (float from = 0; from < 2 * pi; from += .2f) {
         Walker w;
@@ -631,7 +785,7 @@ static void checkTower(Scene &s) {
             float r = std::max(simd_length(d), .01f);
             Walker::Want want;
             want.go = simd_normalize(P{-d.y, d.x} / r - d / r * std::clamp((r - 1.65f) * 2, -.7f, .7f));
-            w.step(s.floor, s.obstacles, nobody, want, 1 / 60.f);
+            w.step(s.floor, s.obstacles, nobody, alone, want, 1 / 60.f);
             high = std::max(high, w.p.y - lawn);
         }
         climbs += high > 11;
@@ -665,7 +819,9 @@ static void checkRide(const Scene &s) {
         std::vector<Way> way;
         auto put = [&](const Network::Pose &q, float limit) {
             auto h = s.floor.about(q.at.x, q.at.z, q.at.y, .62f);
-            if (!h.found || !h.road || s.corridor(q.at.x, q.at.z) || !s.ground.inside(q.at.x, q.at.z, 60)) return false;
+            if (!h.found || !h.road || !s.ground.inside(q.at.x, q.at.z, 60)) return false;
+            // Nor beside the foreshore strip, whose ground comes with the baked scene.
+            for (float side : {-3.f, 0.f, 3.f}) if (s.corridor(q.at.x + leftOf(q.dir).x * side, q.at.z + leftOf(q.dir).y * side)) return false;
             // Not where a lane ends beside the next, nor round the end of a median: that takes a U-turn.
             const size_t k = way.size();
             if (k && simd_distance(way[k - 1].at, q.at) > 2) return false;
@@ -771,6 +927,7 @@ static void checkRide(const Scene &s) {
 int main() {
     checkPhysics();
     checkSteering();
+    checkWheels();
     checkDaylight();
     Scene s;
     Mesh solid, marks, fine;
@@ -794,6 +951,9 @@ int main() {
     checkTimetable(s);
     checkPeople(s);
     checkTower(s);
+    checkCrowd(s);
+    checkMeeting(s);
+    checkMalls(s);
     checkPlay(s);
     puts("Street layer passed.");
 }

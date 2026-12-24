@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 import shapely
 from scipy import ndimage as nd
+from scipy import sparse
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
@@ -118,6 +120,90 @@ class Heights:
 
 def run(p):
     return np.r_[0, np.cumsum(np.hypot(*np.diff(np.asarray(p), axis=0).T))]
+
+
+def alignment(edges, lines, reach=24.):
+    """Draw the freeway through the tunnel and its cuttings as one smooth line, from the street at one end to the street
+    at the other. levels.py hangs a tunnel a set depth below the ground, so its road rose and fell with the hills above.
+    Under the city it may go deeper than that, but not higher. reach: how many metres it takes to change its slope."""
+    ends = mouths(edges)
+    group = sorted({k for k, e in enumerate(edges) if bored(e)} | {k for m in ends for k in m.edges})
+    index, at, was, deep, held, own = {}, [], [], [], [], {}
+    for k in group:
+        q, y, ids = np.asarray(lines[k]["q"], float), lines[k]["y"], []
+        for i, (p, h) in enumerate(zip(q, y)):
+            key = edges[k]["ids"][0] if i == 0 else edges[k]["ids"][-1] if i == len(q) - 1 else (k, i)
+            if key not in index:
+                index[key] = len(at)
+                at.append(p)
+                was.append(h)
+                deep.append(True)
+                held.append(False)
+            j = index[key]
+            deep[j] &= bored(edges[k])
+            m = min(ends, key=lambda m: np.hypot(*(p - m.at)))
+            held[j] |= not bored(edges[k]) and m.before(p) > m.deep - 8
+            ids.append(j)
+        own[k] = ids
+    at, was, deep, held = np.array(at), np.array(was), np.array(deep), np.array(held)
+    rows, cols, vals, n = [], [], [], 0
+
+    def row(where, what, weight):
+        nonlocal n
+        rows.extend([n] * len(where))
+        cols.extend(where)
+        vals.extend(np.asarray(what) * weight)
+        n += 1
+
+    def bend(a, i, b, g, h):
+        row((a, i, b), np.array([1 / g, -1 / g - 1 / h, 1 / h]) * 2 / (g + h), reach ** 2 * np.sqrt((g + h) / 2))
+
+    arms = {}
+    for k, ids in own.items():
+        q = np.asarray(lines[k]["q"], float)
+        s = run(q)
+        for i in range(1, len(ids) - 1):
+            bend(*ids[i - 1:i + 2], s[i] - s[i - 1], s[i + 1] - s[i])
+        for q, ids in ((q, ids), (q[::-1], ids[::-1])):
+            d = q[min(5, len(q) - 1)] - q[0]
+            arms.setdefault(ids[0], []).append((ids[1], np.hypot(*(q[1] - q[0])), d / np.hypot(*d)))
+    for i, others in arms.items():
+        for m, (a, g, u) in enumerate(others):
+            for b, h, v in others[m + 1:]:
+                if u @ v < -.8:
+                    bend(a, i, b, g, h)
+    # Carriageways that touch lie level with each other.
+    for k in group:
+        for j in group:
+            line = LineString(at[own[j]])
+            wide = (edges[k]["w"] + edges[j]["w"]) / 2
+            if j == k or line.distance(LineString(at[own[k]])) > wide:
+                continue
+            s = run(at[own[j]])
+            for i in own[k][1:-1]:
+                p = shapely.Point(at[i])
+                u = line.project(p)
+                if line.distance(p) > wide + .1 or not .01 < u < s[-1] - .01:
+                    continue
+                q = min(max(1, int(np.searchsorted(s, u))), len(s) - 1)
+                t = (u - s[q - 1]) / (s[q] - s[q - 1])
+                row((i, own[j][q - 1], own[j][q]), (1, t - 1, -t), 8.)
+    A = sparse.csr_matrix((vals, (rows, cols)), (n, len(at)))
+    smooth = A.T @ A
+    most, least = was + np.where(deep, .02, .7), was - np.where(deep, 99, .7)
+    y, over, under = was.copy(), np.zeros(len(at), bool), np.zeros(len(at), bool)
+    for _ in range(40):
+        weight = np.where(held, 1e6, .4) + 40. * (over | under)
+        goal = np.where(over & ~held, most, np.where(under & ~held, least, was))
+        y = spsolve((smooth + sparse.diags(weight)).tocsc(), weight * goal)
+        high, low = y > most - np.where(over, .01, 0), y < least + np.where(under, .01, 0)
+        if (high == over).all() and (low == under).all():
+            break
+        over, under = high, low
+    for k, ids in own.items():
+        lines[k]["y"] = y[ids]
+    moved = y - was
+    print("tunnel road moved by", moved.min().round(2), "to", moved.max().round(2), "m")
 
 
 def bore(edges, lines, entry, leave, lane=1.8):

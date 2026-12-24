@@ -23,7 +23,7 @@ from shapely.geometry import LineString
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).parent))
 from osm import X0, X1, Z0, Z1  # noqa: E402
-from tunnel import bored, mouths  # noqa: E402
+from tunnel import alignment, bored, mouths  # noqa: E402
 
 STEP, CELL, PAD = 8.0, 2.0, 240
 ROAD = .175  # a carriageway lies this far above the terrain grid
@@ -774,6 +774,7 @@ if __name__ == "__main__":
     x, z = np.meshgrid(np.arange(a, c) * 4. - 7800, np.arange(b, d) * 4. - 7800)
     terrain.h[b:d, a:c] -= RIM * nearby(strip, x, z)
     lines = solve(net, osm, terrain, river, Baked(sys.argv[4]), strip)
+    alignment(net["edges"], lines)
     # The ground meets the road of a cutting over the last few metres of it, and leaves out the strip beside the walls.
     ground = carve(lines, terrain, shapely.union_all([m.part(m.floor.buffer(8), -8, m.deep - 8) for m in mouths(net["edges"])]))
     np.save(build / "ground.npy", ground)

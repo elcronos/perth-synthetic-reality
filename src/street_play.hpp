@@ -33,6 +33,7 @@ class Play {
     float tourAt = 0;
     V seat{.82f, 1.56f, 0};
     float shake = 0, wetFor = 0;
+    const char *closed = nullptr; // the street for people on foot that the car has stopped for
     // For the display, refreshed twice a second.
     std::string street;
     int stop = -1;
@@ -134,7 +135,12 @@ class Play {
         car.pedal = foot;
         car.steer = driving ? in.steer : 0;
         car.handbrake = driving ? in.handbrake || stopFirst : true;
-        if (!cruising()) life.braking = driving && (car.handbrake || in.pedal * car.speed() < -.1f);
+        // Streets for people on foot are closed to cars. The car sees them coming and brakes by itself.
+        closed = driving && !cruising() ? mallAhead() : nullptr;
+        car.manualBrake = closed;
+        car.brakeAsk = closed ? 1 : 0;
+        if (closed) car.pedal = 0;
+        if (!cruising()) life.braking = driving && (car.handbrake || closed || in.pedal * car.speed() < -.1f);
         if (driving && stopFirst && fabsf(car.speed()) < .35f && fabsf(car.v.y) < .6f) getOut();
         if (mode == Leaving || mode == Entering) door(dt);
         if (mode == Walking) walk(dt, in);
@@ -179,6 +185,16 @@ class Play {
         life.placeCar(safeAt + V{0, .3f, 0}, safeYaw);
         wetFor = 0;
         eyeBase = life.car.world(driverEye());
+    }
+    // The name of a place without cars that this one is about to enter, going the way it goes or is asked to.
+    const char *mallAhead() const {
+        const Vehicle &car = life.car;
+        const float v = car.speed(), way = fabsf(v) > .4f ? (v > 0 ? 1.f : -1.f) : foot < 0 ? -1.f : 1.f;
+        const P at{car.p.x, car.p.z}, f = simd_normalize(P{car.forward().x, car.forward().z} + P{1e-6f, 0}) * way;
+        if (Malls::at(at) || (fabsf(v) < .4f && foot == 0 && !closed)) return nullptr;
+        const float need = car.machine->length / 2 + .5f + v * v / 13;
+        for (float s = 0; s <= need; s += .5f) if (auto *name = Malls::at(at + f * s)) return name;
+        return nullptr;
     }
     bool overturned() const { return life.car.q.turn(V{0, 1, 0}).y < .45f && simd_length(life.car.v) < 2; }
     bool inWater() const { return wetFor > 0; }
@@ -261,6 +277,7 @@ class Play {
     float safeYaw = 0, safeClock = 0, waiting = 0;
     Mode before = Driving;
     std::vector<Vehicle *> close;
+    std::vector<Bystander> folk; // people within reach
 
     static Camera fromAxes(V at, const Quat &q, float look, float tilt, float fov) {
         // Turn the head inside the car: about the car's up axis, then nod.
@@ -382,6 +399,7 @@ class Play {
         q.stride += speed / l.speed * l.rate * dt;
         q.idleAt += dt * 12;
         q.lean += ((me.down > .4f ? 1.f : 0.f) - q.lean) * (1 - expf(-dt * 7));
+        q.balance(dt);
     }
     // Through the door ------------------------------------------------------------------------------
     void getOut() {
@@ -429,7 +447,9 @@ class Play {
         float left = simd_length(d);
         close.clear();
         for (auto *v : life.bodiesNear(me.p, 9)) close.push_back(v);
-        me.step(life.scene.floor, life.scene.obstacles, close, {d / std::max(left, .01f), left > 2.2f, false}, dt);
+        life.crowd.near(me.p, 2.5f, folk);
+        me.step(life.scene.floor, life.scene.obstacles, close, folk, {life.crowd.guide(P{me.p.x, me.p.z}, me.p.y, P{me.v.x, me.v.z}, d / std::max(left, .01f)), left > 2.2f, false}, dt);
+        jostle();
         yaw += remainderf(yawOf(d) * turn - yaw, 360.f) * (1 - expf(-dt * 6));
         pitch += (-6 - pitch) * (1 - expf(-dt * 4));
         waiting += dt;
@@ -462,12 +482,25 @@ class Play {
         look = tilt = 0;
         chaseYaw = life.car.q.yaw();
     }
+    // What a bump does to the other person and to the player.
+    void jostle() {
+        for (auto &b : me.bumps) {
+            life.crowd.bump(b.id, b.n, b.into);
+            if (b.into > .4f) life.self.swaying -= b.n * std::min(b.into, 3.f) * .9f;
+        }
+    }
     void walk(float dt, const Input &in) {
         P f = heading(yaw / turn), r{-f.y, f.x};
         Walker::Want w{f * in.ahead + r * in.across, in.run, in.jump};
         close.clear();
         for (auto *v : life.bodiesNear(me.p, 9)) close.push_back(v);
-        me.step(life.scene.floor, life.scene.obstacles, close, w, dt);
+        // Round people in good time, as anybody would, and into them only when there is no way round.
+        const float pace = w.run ? Walker::sprint : Walker::walking;
+        life.personWish = w.go * pace;
+        w.go = life.crowd.guide(P{me.p.x, me.p.z}, me.p.y, P{me.v.x, me.v.z}, w.go * pace) / pace;
+        life.crowd.near(me.p, 2.5f, folk);
+        me.step(life.scene.floor, life.scene.obstacles, close, folk, w, dt);
+        jostle();
         if (me.blow > 0) shake = 1;
     }
     const Vehicle *body(int id) const { auto *a = agent(id); return a ? &a->body : nullptr; }

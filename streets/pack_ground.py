@@ -27,7 +27,7 @@ TILE = 256
 NX, NZ = -(-(X1 - X0) // TILE), -(-(Z1 - Z0) // TILE)
 KINDS = ["land", "road", "steps", "mall", "paver", "red", "asphalt", "concrete", "gravel"]
 LAID = {"steps", "mall", "paver", "concrete", "road"}
-KERB, SOFT, WALL, BEACH, NONE = 0, 1, 2, 3, 4
+KERB, SOFT, WALL, BEACH, NONE, RAMP = 0, 1, 2, 3, 4, 5
 # Paving stands this far above the terrain grid, and less beside the hand-made foreshore strip.
 LIFT, LOW = .30, .19 + RIM
 
@@ -165,12 +165,13 @@ def setup(build):
     G = pickle.loads((Path(build) / "ground.pkl").read_bytes())
     net = pickle.loads((Path(build) / "network.pkl").read_bytes())
     lines = pickle.loads((Path(build) / "levels.pkl").read_bytes())
-    seen, soft = [], []
+    seen, soft, drive = [], [], []
     for e in net["edges"]:
         seen.append(LineString(e["p"]))
         x, z = e["p"][len(e["p"]) // 2]
         soft.append(e["cls"].startswith("motorway") or PARK.contains(shapely.Point(x, z)) and e["cls"] == "service")
-    STATE.update(G=G, tree=shapely.STRtree(seen), soft=np.array(soft), height=heights(Path(build)))
+        drive.append(e["cls"] == "service")
+    STATE.update(G=G, tree=shapely.STRtree(seen), soft=np.array(soft), drive=np.array(drive), height=heights(Path(build)))
     strip = foreshore()
     for k in ("land", "road"):
         G[k] = clean(shapely.set_precision(G[k].difference(strip), .01), 1, .5)
@@ -259,6 +260,7 @@ def edge_lines(cell, road, water):
                 j, i = np.clip((beside[:, 1] - Z0).astype(int), 0, STATE["cover"].shape[0] - 1), np.clip((beside[:, 0] - X0).astype(int), 0, STATE["cover"].shape[1] - 1)
                 paved = (STATE["cover"][j, i] & 32 > 0) | (STATE["cover"][j, i] & 31 == 1)
                 kind = np.where(STATE["soft"][near] & ~paved, SOFT, KERB)
+                kind[STATE["drive"][near] & (STATE["cover"][j, i] & 63 == 8)] = RAMP  # a driveway runs into its car park without a kerb
                 kind[shapely.contains(STATE["decks"], shapely.points(mid))] = NONE
                 kind[shapely.dwithin(STATE["older"], shapely.points(mid), .35)] = NONE  # one road carries on in the other
             start = 0

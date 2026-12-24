@@ -11,16 +11,21 @@ enum Class { Sedan, Crossover, Wagon, Ute, Van, Truck, BusClass, Bendy, Trailer,
 inline const std::vector<Machine> &fleet() {
     static const std::vector<Machine> m = [] {
         std::vector<Machine> v(Classes);
-        v[Sedan] = car(4.72f, 1.84f, 1.46f, 1520, 135000, 235, 2.78f, .335f, 1.58f);
-        v[Crossover] = car(4.60f, 1.86f, 1.62f, 1640, 130000, 240, 2.69f, .355f, 1.60f);
-        v[Wagon] = car(4.78f, 1.84f, 1.50f, 1590, 135000, 235, 2.78f, .335f, 1.58f);
-        v[Ute] = car(5.36f, 1.90f, 1.80f, 2100, 150000, 480, 3.22f, .39f, 1.60f);
-        v[Van] = car(5.25f, 1.96f, 2.02f, 2050, 120000, 400, 3.20f, .35f, 1.66f);
-        v[Truck] = car(8.2f, 2.42f, 3.25f, 7800, 180000, 800, 4.5f, .47f, 1.98f);
+        // The wheels stand where the meshes have them, or they would turn about a point beside their middle.
+        auto axles = [](Machine &m, float front, float rear) { for (auto &h : m.hubs) h.at.z = h.at.z < 0 ? front : rear; };
+        v[Sedan] = car(4.72f, 1.84f, 1.46f, 1520, 135000, 235, 2.88f, .344f, 1.65f);
+        v[Crossover] = car(4.60f, 1.86f, 1.62f, 1640, 130000, 240, 2.88f, .372f, 1.72f);
+        v[Wagon] = car(4.78f, 1.84f, 1.50f, 1590, 135000, 235, 2.88f, .344f, 1.65f);
+        v[Ute] = car(5.36f, 1.90f, 1.80f, 2100, 150000, 480, 3.22f, .39f, 1.72f);
+        v[Van] = car(5.25f, 1.96f, 2.02f, 2050, 120000, 400, 3.20f, .35f, 1.55f);
+        v[Truck] = car(8.2f, 2.42f, 3.25f, 7800, 180000, 800, 4.5f, .47f, 1.80f);
+        axles(v[Ute], -1.51f, 1.71f);
+        axles(v[Van], -1.68f, 1.52f);
+        axles(v[Truck], -2.98f, 1.52f);
         v[Truck].cg = 1.1f; v[Truck].grip = .82f; v[Truck].final = 5.2f; v[Truck].rate = 7800 * 18; v[Truck].boxes = {{{0, 1.35f, 0}, {1.21f, .95f, 4.1f}}, {{0, 2.7f, .8f}, {1.2f, .5f, 3.2f}}};
         v[BusClass] = coach(12.5f, 12500, 3.55f, 2.75f);
         v[Bendy] = coach(10.6f, 11500, 2.85f, 2.55f);
-        v[Trailer] = coach(7.2f, 6000, 1.0f, 2.2f);
+        v[Trailer] = coach(7.2f, 6000, 1.0f, 1.95f);
         v[Ute].grip = .94f; v[Van].grip = .92f;
         return v;
     }();
