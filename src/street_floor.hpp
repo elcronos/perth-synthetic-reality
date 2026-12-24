@@ -198,6 +198,25 @@ class Obstacles {
         });
         return best;
     }
+    // Whether one place can be seen from another: no wall stands across the line between them.
+    bool open(V from, V to) const {
+        const P a{from.x, from.z}, g = P{to.x, to.z} - a;
+        bool shut = false;
+        visit(std::min(from.x, to.x), std::min(from.z, to.z), std::max(from.x, to.x), std::max(from.z, to.z), [&](size_t c, P lo, P hi) {
+            if (shut || !touches({a, a + g, 0, 0}, lo, hi)) return;
+            for (int k : wallCells[c]) {
+                const Wall &w = walls[size_t(k)];
+                const P e = w.b - w.a, q = w.a - a;
+                const float d = g.x * e.y - g.y * e.x;
+                if (fabsf(d) < 1e-6f) continue;
+                const float t = (q.x * e.y - q.y * e.x) / d, u = (q.x * g.y - q.y * g.x) / d;
+                if (t < .001f || t > .999f || u < 0 || u > 1) continue;
+                const float y = from.y + (to.y - from.y) * t;
+                if (y > w.low && y < w.high) { shut = true; return; }
+            }
+        });
+        return !shut;
+    }
 
   private:
     static constexpr float cell = 8;

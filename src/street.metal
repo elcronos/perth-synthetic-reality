@@ -1466,7 +1466,8 @@ float4 carCabin(float3 p,float3 r,int model,float seed,bool driven,bool mine,flo
     }
     return float4(c,open);
 }
-float3 busCabin(float3 p,float3 r,float nose,float seed,bool lit,float3 inside,float3 outside,float3 lamp){
+// doors: the glass of a door, which shows the way in and nobody in their seats.
+float3 busCabin(float3 p,float3 r,float nose,float seed,bool lit,bool doors,float3 inside,float3 outside,float3 lamp){
     float3 lo=float3(-1.20,.42,nose+.30),hi=float3(1.20,2.45,nose+20.);
     float3 to=(select(lo,hi,r>0.)-p)/select(max(r,1.e-4f),min(r,-1.e-4f),r<0.);
     float t=max(0.f,min(to.x,min(to.y,to.z)));
@@ -1488,10 +1489,20 @@ float3 busCabin(float3 p,float3 r,float nose,float seed,bool lit,float3 inside,f
         float back=step(abs(dz-.22),.05)*step(a.y,1.30);
         float bench=step(abs(dz),.24)*step(a.y,.88);
         c=mix(c,light*float3(.03,.13,.09),max(back,bench));
-        if(h.x<.42){
-            float head=1.-smoothstep(.095,.105,length((float2(dz-.08,a.y-1.47))*float2(1.,.82)));
-            float body=1.-smoothstep(.20,.22,length((float2(dz-.10,a.y-1.08))*float2(1.15,.72)));
-            c=mix(c,light*(mix(float3(h.y),h,.3)*.30+.03),body);c=mix(c,light*mix(float3(.34,.20,.13),float3(.10,.055,.035),h.z),head);
+        if(doors)continue;
+        // Whoever sits where the ray comes past, and in the rows before and after.
+        for(int k=-1;k<2;k++){
+            float at=id+float(k);
+            if(at<0.||at>13.)continue;
+            float3 w=hash32(float2(at*3.1+x*7.,seed*531.));
+            if(w.x>.42)continue;
+            float3 head=float3(x+(w.y-.5)*.10,1.60+.07*w.z,nose+1.9+(at+.5)*.80+.02),to=head-float3(0.,.22,0.)-p;
+            float along=dot(to,r);
+            if(along<0.||dot(to,to)-along*along>.26)continue;
+            float3 cloth=float3(dot(w,float3(.333)));cloth=mix(cloth,w.zyx,.35)*.34+.035;
+            float3 skin=mix(float3(.34,.20,.13),float3(.10,.055,.035),fract(w.z*3.7)),hair=mix(float3(.026,.018,.013),float3(.12,.075,.040),step(.6,fract(w.y*9.1)));
+            float4 someone=sitter(p,r,head,cloth,skin,hair,light);
+            c=mix(c,someone.rgb,someone.a);
         }
     }
     // Yellow stanchions down the aisle.
@@ -1512,7 +1523,7 @@ Skin cabinGlass(float3 N,float3 at,float3 ray,float4 info,Tube t,constant Frame 
     s.f0=.05;
     float3 c;float tint=.80;
     if(model>=6){
-        c=busCabin(at,r,info.w,info.y,(flags&64)!=0,inside*mix(.24,1.,night),outside*mix(.62,1.,night),float3(1.,.95,.86)*mix(.30,.62,night));
+        c=busCabin(at,r,info.w,info.y,(flags&64)!=0,model==7,inside*mix(.24,1.,night),outside*mix(.62,1.,night),float3(1.,.95,.86)*mix(.30,.62,night));
         tint=model==6?.55:.75;
     }else{
         float4 cab=carCabin(at,r,model,info.y,(flags&32)!=0,(flags&256)!=0,inside);

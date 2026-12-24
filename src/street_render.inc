@@ -695,6 +695,7 @@ void prepareLive(const LiveView &view, float clock) {
     globals.instruments.w = float(roots);
     topple(clock);
     prepareEffects(view.camera.position);
+    life->crowd.lookFrom(view.camera.position, view.camera.forward(), view.camera.fov, float(height) / width);
     life->cast(view.camera.position, clock);
     dress(ticks);
     actorBuffer = shared(life->actors.data(), life->actors.size() * sizeof(street::Actor));

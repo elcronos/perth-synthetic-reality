@@ -1,6 +1,7 @@
 #pragma once
 #include "street_avoid.hpp"
 #include "street_transit.hpp"
+#include "street_vehicles.hpp"
 #include <unordered_map>
 #include <memory>
 
@@ -138,7 +139,9 @@ struct Body2 { simd_float4 place, look, was; }; // feet and heading; figure, fir
 
 struct Person {
     int id = 0, figure = 0;
-    enum State { Going, AtKerb, Standing, Boarding, Fallen } state = Going;
+    // Joining: on the way to a place at a bus stop. Boarding and Leaving: getting on and off. Aboard: standing in the bus
+    // that the player rides.
+    enum State { Going, AtKerb, Standing, Boarding, Fallen, Joining, Leaving, Aboard } state = Going;
     int edge = -1, way = 1;            // direction along the edge
     float s = 0, lateral = 0, pace = 1.35f;
     V p{0, 0, 0};
@@ -150,7 +153,12 @@ struct Person {
     float height = 1, wait = 0, lean = 0, leanTo = 0, seed = 0, stay = 0;
     simd_float4 drawn{0, 0, 0, 1e3f};  // where the last frame showed them
     int gate = -1;                     // crossing being used, as an index of gates
-    int stop = -1, bus = 0;            // waiting at a bus stop, or walking to a bus
+    int stop = -1, bus = 0;            // waiting at a bus stop, or walking to a bus. Below zero: gone
+    int place = 0;                     // how many get on before them
+    bool inside = false;               // on the step of a bus or behind it
+    float berth = 0;                   // metres along the bus to where they go in it, or come from
+    bool leaves = false;               // goes for good as soon as nobody is looking
+    bool exposed = false;              // on the road while traffic may come
     P home{0, 0}, wish{0, 0};          // where they stood before they stepped aside, and the velocity that would suit them
     float bend = 0, bendTo = 0;        // how far to the left of their way they walk to get round something, in radians
     float stuck = 0, startled = 0;     // seconds that they could not get on, and that a bump occupies them
@@ -172,7 +180,7 @@ struct Person {
 // People on the mapped footpaths: numbers follow place and hour, and everybody waits for the walk signal.
 class Crowd {
   public:
-    struct Edge { int a, b, first, count, kind; bool raised; int gate, gates; float length, left, right, day, night; };
+    struct Edge { int a, b, first, count, kind; bool raised; int gate, gates; float length, left, right, day, night; int free = -1; int on = 0; }; // free: 1 when no wall stands in the way, on: people there
     struct Gate { float from, to; std::vector<int> crossings; bool signal; };
     std::vector<P> nodes, points;
     std::vector<Edge> edges;
@@ -186,6 +194,24 @@ class Crowd {
     bool weekend = false;
     struct Other { P p, v, wish; float y; }; // the player on foot
     std::vector<Other> others;
+    // The picture that is being shown. Nobody appears or vanishes in it.
+    struct { V at{0, 0, 0}, ahead{0, 0, -1}; float edge = 1, far = 0; } eye;
+    void lookFrom(V at, V ahead, float fov, float shape) { // the width of the view in degrees, and its height as a share of that
+        const float wide = tanf(fov * pi / 360), half = atanf(wide * sqrtf(1 + shape * shape)) + .16f;
+        eye = {at, ahead, cosf(std::min(half, 3.f)), 85 / std::max(.05f, wide * shape)}; // farther off they are ten points tall
+    }
+    bool seen(V p) const {
+        if (simd_distance_squared(P{p.x, p.z}, viewer) < 14 * 14 && fabsf(p.y - eye.at.y) < 30) return true;
+        if (eye.far <= 0) return traffic.sees(P{p.x, p.z}); // nothing has been drawn yet
+        const V d = p + V{0, 1, 0} - eye.at;
+        const float l = simd_length(d);
+        if (l < 6) return true;
+        if (l > eye.far || simd_dot(d, eye.ahead) < eye.edge * l) return false;
+        const V side = simd_normalize(V{d.z, 0, -d.x} + V{1e-6f, 0, 0}) * .4f; // nor may a shoulder show past a corner
+        for (float x : {0.f, 1.f, -1.f})
+            for (float h : {1.65f, 1.05f, .35f}) if (things.open(eye.at, p + side * x + V{0, h, 0})) return true;
+        return false;
+    }
 
     Crowd(const Pack &p, const Figures &f, Traffic &t, Transit &r, const Floor &fl, const Ground &g, const Obstacles &o)
         : figures(f), traffic(t), transit(r), floor(fl), ground(g), things(o), dice(77) {
@@ -216,8 +242,17 @@ class Crowd {
             at[size_t(x.b)].push_back(int(edges.size()));
             edges.push_back(x);
         }
+        for (size_t i = 0; i < net.links.size(); ++i)
+            for (int k = net.links[i].first; k + 1 < net.links[i].first + net.links[i].count; ++k) {
+                const V a = net.points[size_t(k)], b = net.points[size_t(k + 1)];
+                for (int x = int(floorf((std::min(a.x, b.x) - 9) / 40)); x <= int(floorf((std::max(a.x, b.x) + 9) / 40)); ++x)
+                    for (int z = int(floorf((std::min(a.z, b.z) - 9) / 40)); z <= int(floorf((std::max(a.z, b.z) + 9) / 40)); ++z) {
+                        auto &c = streets[x * 4099 + z];
+                        if (c.empty() || c.back() != int(i)) c.push_back(int(i));
+                    }
+            }
     }
-    void clear() { people.clear(); leaving.clear(); ringAt = P{1e9f, 0}; }
+    void clear() { people.clear(); turns.clear(); ringAt = P{1e9f, 0}; }
     void populate() {
         survey();
         fill(limit * 4, false);
@@ -243,16 +278,18 @@ class Crowd {
         if ((thin += dt) > .5f) { thin = 0; recycle(); fill(8, true); stops(false); }
         // Neighbours by 4 m cells.
         cells.clear();
-        for (auto &q : people) cells[key(q->p.x, q->p.z)].push_back(q.get());
+        for (auto &q : people) if (!q->inside) cells[key(q->p.x, q->p.z)].push_back(q.get());
+        solids();
+        queues(dt);
         ++beat;
         for (auto &q : people) think(*q, dt);
-        touch();
+        touch(dt);
     }
     // Everybody whom somebody at a place could reach.
     void near(V at, float far, std::vector<Bystander> &out) const {
         out.clear();
         for (auto &q : people)
-            if (q->state != Person::Fallen && fabsf(q->p.y - at.y) < 1.6f && simd_distance_squared(P{q->p.x, q->p.z}, P{at.x, at.z}) < far * far)
+            if (q->state != Person::Fallen && !q->inside && fabsf(q->p.y - at.y) < 1.6f && simd_distance_squared(P{q->p.x, q->p.z}, P{at.x, at.z}) < far * far)
                 out.push_back({P{q->p.x, q->p.z}, q->v, q->p.y, q->id});
     }
     // The player has run into somebody. n points from the player to them; into is how fast, in metres a second.
@@ -296,6 +333,13 @@ class Crowd {
         }
         return points[size_t(e.first)];
     }
+    // In the frame of a bus its doors are on the left, at x -1.25, and the aisle runs along x 0.
+    struct Doors { float front, middle; }; // the middle of each
+    static Doors doorsOf(const Agent &a) {
+        static const build::BusPlan plans[] = {build::busPlan(0), build::busPlan(1)};
+        const auto &d = plans[a.type != BusClass].doors;
+        return {(d[0][0] + d[0][1]) / 2, (d[1][0] + d[1][1]) / 2};
+    }
     float busyNow(const Edge &e) const { return e.day * dayShare(hour, weekend) + e.night * nightShare(hour, weekend); }
 
   private:
@@ -316,6 +360,7 @@ class Crowd {
     std::unordered_map<int, std::vector<Person *>> cells;
 
     static float at24(const float *t, float h) { int i = int(h) % 24; float u = h - floorf(h); return t[i] * (1 - u) + t[(i + 1) % 24] * u; }
+    static float sq(float x) { return x * x; }
     static int key(float x, float z) { return int(floorf(x / 4)) * 4099 + int(floorf(z / 4)); }
     void survey() {
         if (simd_distance(ringAt, viewer) < 20 && fabsf(ringHour - hour) < .2f) return;
@@ -326,11 +371,51 @@ class Crowd {
         for (size_t i = 0; i < edges.size(); ++i) {
             const Edge &e = edges[i];
             P mid = points[size_t(e.first + e.count / 2)];
-            if (simd_distance(mid, viewer) > reach + e.length / 2) continue;
+            if (simd_distance(mid, viewer) > reach + e.length / 2 || !walkable(int(i))) continue;
             float n = busyNow(e) / 60 / 1.35f * e.length;
             expected += n;
             ring.push_back({int(i), n});
         }
+    }
+    // Whether vehicles drive over a place.
+    std::unordered_map<int, std::vector<int>> streets; // links by cells of 40 m
+    bool inLane(P w, float y) const {
+        const auto &net = traffic.net;
+        auto it = streets.find(int(floorf(w.x / 40)) * 4099 + int(floorf(w.y / 40)));
+        if (it == streets.end()) return false;
+        for (int i : it->second) {
+            const auto &l = net.links[size_t(i)];
+            for (int k = l.first; k + 1 < l.first + l.count; ++k) {
+                const V p = net.points[size_t(k)], q = net.points[size_t(k + 1)];
+                const P a{p.x, p.z}, d = P{q.x, q.z} - a;
+                const float size = std::max(1e-3f, simd_length(d)), along = simd_dot(w - a, d) / size;
+                if (along < 0 || along > size || fabsf(p.y + (q.y - p.y) * along / size - y) > 2) continue;
+                const float side = simd_dot(w - a, leftOf(d / size));
+                for (int n = 0; n < std::max(1, l.lanes); ++n) if (fabsf(side - net.laneOffset(l, n)) < 1.15f) return true;
+            }
+        }
+        return false;
+    }
+    // Whether a path of the map can be walked in the model: no wall stands across it, and it does not run along a lane or
+    // end in one.
+    bool walkable(int k) {
+        Edge &e = edges[size_t(k)];
+        if (e.free < 0) {
+            e.free = 1;
+            float run = 0;
+            for (float s = 0; s < e.length && e.free; s += 1) {
+                const P a = on(e, s, 0), b = on(e, std::min(e.length, s + 1), 0);
+                const float l = simd_distance(a, b), y = level(a, e.raised);
+                if (l > .05f && things.ray(a, (b - a) / l, l, y + 1) < l - 1e-3f) e.free = 0;
+                bool crosses = false;
+                for (int g = e.gate; g < e.gate + e.gates; ++g) crosses |= s > gates[size_t(g)].from - 1 && s < gates[size_t(g)].to + 1;
+                run = !crosses && !e.raised && inLane(a, y) ? run + 1 : 0;
+                if (run > 2.5f) e.free = 0;
+            }
+            for (int end : {0, 1})
+                if (at[size_t(end ? e.b : e.a)].size() < 2 && !e.raised) { const P w = on(e, end ? e.length : 0, 0); if (inLane(w, level(w, false))) e.free = 0; }
+        }
+        return e.free;
     }
     int figureFor(const Edge *e, P where) {
         // Nobody should meet their double, least of all the player.
@@ -379,21 +464,22 @@ class Crowd {
     void fill(int most, bool hidden) {
         float want = limit * (1 - expf(-expected / limit)); // thins out smoothly, levels off in a crush
         int now = 0;
-        for (auto &q : people) now += q->stop < 0;
+        for (auto &r : ring) edges[size_t(r.first)].on = 0;
+        for (auto &q : people) if (q->stop < 0 && !q->inside) { ++now; if (q->edge >= 0) ++edges[size_t(q->edge)].on; }
         if (ring.empty() || expected <= 0) return;
         for (int k = 0; k < most && now < int(want); ++k) {
             float t = dice() * expected;
-            const Edge *e = nullptr;
-            int id = 0;
-            for (auto &r : ring) if ((t -= r.second) <= 0) { id = r.first; e = &edges[size_t(id)]; break; }
-            if (!e) continue;
+            Edge *e = nullptr;
+            int id = 0, most_ = 0;
+            for (auto &r : ring) if ((t -= r.second) <= 0) { id = r.first; e = &edges[size_t(id)]; most_ = 2 + int(1.6f * r.second); break; }
+            if (!e || (hidden && e->on >= most_)) continue; // no crowds round the corner
             float s = dice() * e->length, side = -e->right + dice() * (e->left + e->right);
             bool inRoad = false;
             for (int g = e->gate; g < e->gate + e->gates; ++g) inRoad |= s > gates[size_t(g)].from - 1 && s < gates[size_t(g)].to + 1;
             if (inRoad) continue;
             P d, w = on(*e, s, side, &d);
             float far = simd_distance(w, viewer);
-            if (far > reach || (hidden && far < reach * .62f && traffic.sees(w)) || far < 2.5f || taken(w, .8f)) continue;
+            if (far > reach || far < 2.5f || taken(w, .8f) || (hidden && seen(V{w.x, level(w, e->raised), w.y}))) continue;
             if (!hidden && far > 55 && dice() < .55f) continue; // most of them where they can be made out
             Person *q = make(w, yawOf(d), e->raised);
             q->edge = id;
@@ -406,6 +492,7 @@ class Crowd {
             const std::string &n = figures.figures[size_t(q->figure)].name;
             if (n.rfind("Sports", 0) == 0 && dice() < .7f) { q->pace = dice.range(2.6f, 3.3f); q->running = 1; }
             ++now;
+            ++e->on;
             // In squares and malls some people stand and talk, or look at a phone.
             if (e->kind == 1 && dice() < .30f && q->running == 0) {
                 q->state = Person::Standing;
@@ -427,9 +514,8 @@ class Crowd {
     }
     void recycle() {
         std::erase_if(people, [&](const std::unique_ptr<Person> &q) {
-            P w{q->p.x, q->p.z};
-            float d = simd_distance(w, viewer);
-            return q->bus < 0 || d > reach + 30 || (q->stay < 0 && (d > 40 || !traffic.sees(w)));
+            const float d = simd_distance(P{q->p.x, q->p.z}, viewer);
+            return q->bus < 0 || d > reach * 2 || ((d > reach + 30 || q->leaves) && !q->inside && !seen(q->p));
         });
     }
     // Bus stops ------------------------------------------------------------------------------------------
@@ -441,62 +527,201 @@ class Crowd {
             float d = simd_distance(k, viewer);
             if (d > reach) continue;
             int now = 0;
-            for (auto &q : people) now += q->stop == int(i) && q->state == Person::Standing;
+            for (auto &q : people) now += q->stop == int(i) && (q->state == Person::Standing || q->state == Person::Joining);
             // More people the busier the hour, and only while buses are due.
             uint32_t h = mix32(uint32_t(i) * 77 + uint32_t(hour * 4));
             float busy = dayShare(hour, weekend);
             int want = int((float(h % 100) / 100) * 7.5f * busy + .35f);
             if (now >= want || int(people.size()) > limit + 40) continue;
-            if (!first && traffic.sees(k) && d < 70) continue;
             if (now == 0 && transit.departures(int(i), 1, 2400).empty()) continue;
-            P side = leftOf(o.dir), spot = k + side * dice.range(.9f, 2.6f) + o.dir * dice.range(-4.5f, 5.5f);
+            P side = leftOf(o.dir), spot = k + side * dice.range(1.f, 2.7f) + o.dir * dice.range(-4.5f, 5.5f);
             bool close = taken(spot, .7f);
-            things.near(spot, .6f, [&](const Obstacles::Wall &w, int) { P e = w.b - w.a; float u = std::clamp(simd_dot(spot - w.a, e) / std::max(1e-5f, simd_length_squared(e)), 0.f, 1.f); close |= simd_distance(spot, w.a + e * u) < .4f; }, [&](const Obstacles::Post &w, int) { close |= simd_distance(w.at, spot) < w.radius + .3f; });
+            things.near(spot, .6f, [&](const Obstacles::Wall &w, int) { P e = w.b - w.a; float u = std::clamp(simd_dot(spot - w.a, e) / std::max(1e-5f, simd_length_squared(e)), 0.f, 1.f); close |= simd_distance(spot, w.a + e * u) < .4f; }, [&](const Obstacles::Post &q, int) { close |= simd_distance(q.at, spot) < q.radius + .3f; });
             if (close) continue;
+            const float r = dice();
+            const int idle = r < .38f ? Figures::Text_ : r < .62f ? Figures::Waiting : r < .8f ? Figures::LookAround : Figures::Breathe;
+            const float face = yawOf(simd_normalize(-side * dice.range(.5f, 1.f) - o.dir * dice.range(-.4f, 1.1f)));
+            if (!first && seen(V{spot.x, level(spot, false), spot.y})) { // somebody who comes along the street stops here
+                for (auto &q : people) {
+                    if (q->state != Person::Going || q->edge < 0 || q->gate >= 0 || q->running > .1f || q->pace > 2 || q->leaves || q->startled > 0) continue;
+                    const float far = simd_distance(P{q->p.x, q->p.z}, spot);
+                    if (far > 15 || far < 1 || dice() < .5f || !things.open(q->p + V{0, .9f, 0}, V{spot.x, q->p.y + .9f, spot.y})) continue;
+                    bool road = false; // from the other side of the street they would have to cross it
+                    for (float t = 0; t < 1; t += .8f / far) road |= inLane(P{q->p.x, q->p.z} + (spot - P{q->p.x, q->p.z}) * t, q->p.y);
+                    if (road) continue;
+                    q->state = Person::Joining; q->stop = int(i); q->home = spot; q->face = face; q->idle = idle; q->bend = q->bendTo = 0;
+                    break;
+                }
+                continue;
+            }
             Person *q = make(spot, yawOf(-side), false);
             q->figure = figureFor(nullptr, spot);
             q->stop = int(i);
             q->state = Person::Standing;
             q->stay = 1e6f;
             q->moving = 0;
-            q->face = yawOf(simd_normalize(-side * dice.range(.5f, 1.f) - o.dir * dice.range(-.4f, 1.1f)));
-            q->yaw = q->face;
-            float r = dice();
-            q->idle = r < .38f ? Figures::Text_ : r < .62f ? Figures::Waiting : r < .8f ? Figures::LookAround : Figures::Breathe;
+            q->face = q->yaw = face;
+            q->idle = idle;
         }
         for (auto &r : transit.runs) {
             auto &run = r.second;
             if (!run.open || run.door < .8f || run.served) continue;
             run.served = true;
-            Agent *a = nullptr;
-            for (auto &b : traffic.agents) if (b->id == r.first) a = b.get();
+            Agent *a = traffic.find(r.first);
             int stop = transit.nextStop(run);
             if (!a || stop < 0) continue;
             const auto &o = transit.stops[size_t(stop)];
+            const P kerb{o.kerb.x, o.kerb.z};
+            const Doors d = doorsOf(*a);
             // Those waiting go to the front door, one after another. At the end of the route everybody gets off.
-            const bool last = transit.last(run);
-            float after = .4f;
+            const bool last = transit.last(run), mine = r.first == transit.ridden;
             for (auto &q : people)
-                if (!last && q->stop == stop && q->state == Person::Standing && dice() < .8f) { q->state = Person::Boarding; q->bus = r.first; q->wait = after; after += dice.range(1.1f, 1.9f); ++run.boarded; }
+                if (!last && q->stop == stop && (q->state == Person::Standing || q->state == Person::Joining) && simd_distance(P{q->p.x, q->p.z}, kerb) < 14 && dice() < .8f) {
+                    if (q->home.x == 0) q->home = P{q->p.x, q->p.z};
+                    q->state = Person::Boarding; q->bus = r.first; q->wait = 0; q->place = 99;
+                    q->berth = d.front + (mine ? 2.2f + .7f * float(dice.below(6)) : 4.5f);
+                }
             // A few get off at the middle door and walk on.
-            int off = last ? 3 + dice.below(5) : dice.below(4);
-            V door = a->body.world(V{-1.75f, 0, -.07f});
-            if (int edge = closest(P{o.kerb.x, o.kerb.z}, 12); edge >= 0 && simd_distance(P{door.x, door.z}, viewer) < reach)
-                for (int k = 0; k < off; ++k) leaving.push_back({clock + .3 + k * 1.3, P{door.x, door.z} + o.dir * (dice() - .5f) * .5f, yawOf(leftOf(o.dir)), edge});
+            if (mine) {
+                for (auto &q : people) if (q->state == Person::Aboard && q->bus == r.first && (last || dice() < .35f)) { q->state = Person::Leaving; q->wait = -dice.range(.2f, 2.5f); q->edge = closest(kerb, 12); }
+                continue;
+            }
+            const int edge = closest(kerb, 12);
+            if (edge < 0 || simd_distance(kerb, viewer) > reach) continue;
+            for (int k = 0, off = last ? 3 + dice.below(5) : dice.below(4); k < off; ++k) {
+                // They come along the aisle from where the doors do not show them.
+                float from = 0;
+                for (float way : {k % 2 ? -1.f : 1.f, k % 2 ? 1.f : -1.f}) {
+                    const float z = d.middle + way * (1.9f + .62f * float(k / 2 + k % 2));
+                    if (from == 0 && !inSight(*a, &run, a->body.world(V{0, build::busFloor, z}))) from = z;
+                }
+                if (from == 0) break;
+                const V at_ = a->body.world(V{0, build::busFloor, from});
+                Person *q = make(P{at_.x, at_.z}, a->body.q.yaw(), false);
+                q->p = at_;
+                q->figure = figureFor(&edges[size_t(edge)], P{at_.x, at_.z});
+                q->edge = edge;
+                q->state = Person::Leaving; q->bus = r.first; q->inside = true; q->berth = from; q->moving = 0;
+                q->wait = -.2f - 1.5f * float(k);
+            }
         }
-        // One after another, as soon as there is room outside the door.
-        std::erase_if(leaving, [&](const Leaving &l) {
-            if (clock < l.when || taken(l.at, .6f)) return clock > l.when + 20;
-            Person *q = make(l.at, l.yaw, false);
-            q->figure = figureFor(&edges[size_t(l.edge)], l.at);
-            q->edge = l.edge;
-            q->s = project(edges[size_t(l.edge)], l.at);
-            q->way = dice() < .5f ? 1 : -1;
-            return true;
-        });
     }
-    struct Leaving { double when; P at; float yaw; int edge; };
-    std::vector<Leaving> leaving; // passengers about to step off a bus
+    // Getting on and off ---------------------------------------------------------------------------------
+    // Whether somebody inside a bus can be seen through a door that is open. The windows of a bus show a picture of their own.
+    bool inSight(const Agent &a, const Transit::Run *r, V p) const {
+        if (a.id == transit.ridden) return true;
+        if (!r || r->door < .03f) return false;
+        const V from = eye.far > 0 ? eye.at : V{viewer.x, p.y + 1, viewer.y};
+        const V e = a.body.local(from), q = a.body.local(p);
+        if (e.x > -1.25f) return false;
+        const Doors d = doorsOf(a);
+        for (float h : {.2f, 1.f, 1.7f}) {
+            const float t = (-1.25f - e.x) / std::max(1e-3f, q.x - e.x), y = e.y + (q.y + h - e.y) * t, z = e.z + (q.z - e.z) * t;
+            if (y > .3f && y < 2.5f && (fabsf(z - d.front) < .95f || fabsf(z - d.middle) < .95f)) return true;
+        }
+        return false;
+    }
+    // Whose turn it is to get on. The nearest goes first, the others close up behind in a loose half circle.
+    struct Turn { int who = 0; float since = 0; };
+    std::map<int, Turn> turns;
+    void queues(float dt) {
+        static thread_local std::map<int, std::vector<std::pair<float, Person *>>> lines;
+        lines.clear();
+        for (auto &q : people) if (q->state == Person::Boarding) lines[q->bus];
+        std::erase_if(turns, [&](const auto &t) { return !lines.count(t.first); });
+        for (auto &l : lines) {
+            Agent *a = traffic.find(l.first);
+            if (!a) continue;
+            const float z = doorsOf(*a).front;
+            const V at_ = a->body.world(V{-2.f, 0, z});
+            auto &t = turns[l.first];
+            bool free = true; // the step
+            for (auto &q : people) {
+                if (q->state != Person::Boarding || q->bus != l.first) continue;
+                if (!q->inside) l.second.push_back({simd_distance(P{q->p.x, q->p.z}, P{at_.x, at_.z}), q.get()});
+                else free &= a->body.local(q->p).x > -.85f;
+            }
+            std::sort(l.second.begin(), l.second.end());
+            t.since += dt;
+            const bool there = std::any_of(l.second.begin(), l.second.end(), [&](auto &q) { return q.second->id == t.who; });
+            if (free && !l.second.empty() && (!there || t.since > 5)) { t.who = l.second[t.since > 5 && there && l.second.size() > 1 && l.second[0].second->id == t.who].second->id; t.since = 0; }
+            int k = 0;
+            for (auto &q : l.second) q.second->place = q.second->id == t.who ? 0 : ++k;
+        }
+    }
+    // On the step and in the aisle there is nobody to go round.
+    void tread(Person &q, const Agent &a, V to, float pace, float dt) {
+        const V t = a.body.world(to);
+        P w{q.p.x, q.p.z}, want = P{t.x, t.z} - w;
+        const float far = simd_length(want);
+        want = far > .02f ? want / far * std::min(pace, far * 3) : P{0, 0};
+        q.v += Course::limit(want - q.v, 7 * dt);
+        w += q.v * dt;
+        const float x = a.body.local(V{w.x, q.p.y, w.y}).x, road = a.body.origin().y, high = road + build::busFloor;
+        const auto h = floor.under(w.x, w.y, road + 1, .3f);
+        const float low = h.found ? h.y : road;
+        q.p = V{w.x, low + (high - low) * smooth01((x + 1.68f) / .46f), w.y};
+        gait(q, dt);
+    }
+    // Both return true when they have moved the person themselves.
+    bool board(Person &q, P w, P &goal, float &pace, float dt) {
+        Agent *a = traffic.find(q.bus);
+        auto *r = a ? transit.runOf(q.bus) : nullptr;
+        if (!r || (!q.inside && !r->open)) { // too late: back to where they waited
+            if (q.inside) q.bus = -1;
+            else { q.bus = 0; q.state = Person::Joining; if (q.home.x == 0) q.home = w; }
+            return true;
+        }
+        r->busy = std::max(r->busy, .25f);
+        const float z = doorsOf(*a).front;
+        const V l = a->body.local(q.p);
+        if (!q.inside && q.place == 0 && r->door > .95f && l.x > -2.5f && fabsf(l.z - z) < .24f) q.inside = true;
+        if (q.inside) {
+            tread(q, *a, l.x < -.40f ? V{-.05f, 0, z} : V{0, 0, q.berth}, 1.15f, dt);
+            if (q.bus == transit.ridden) { if (l.x > -.4f && fabsf(l.z - q.berth) < .15f) q.state = Person::Aboard; }
+            else if (l.x > -.9f && (l.z > q.berth - .2f || !inSight(*a, r, q.p))) q.bus = -1;
+            return true;
+        }
+        const V door = a->body.world(V{-2.05f, 0, z});
+        const P to{door.x, door.z}, out = w - to;
+        const float far = simd_length(out), room = q.place == 0 ? 0 : .45f + .52f * float(q.place);
+        q.face = yawOf(-out / std::max(far, .05f));
+        if (q.place == 0) { goal = to; return false; }
+        // Not across the front of the door, but from either side of it.
+        const P off = heading(a->body.q.yaw()), left = leftOf(off);
+        float turn = atan2f(simd_dot(out, off), simd_dot(out, left));
+        turn = std::clamp(turn, -1.25f, 1.25f);
+        goal = far > room ? to + (left * cosf(turn) + off * sinf(turn)) * room : w;
+        pace = std::min(pace, 1.3f);
+        return false;
+    }
+    bool alight(Person &q, float dt) {
+        Agent *a = traffic.find(q.bus);
+        auto *r = a ? transit.runOf(q.bus) : nullptr;
+        if (!r || q.edge < 0) { q.bus = -1; return true; }
+        const float z = doorsOf(*a).middle;
+        const V l = a->body.local(q.p);
+        if (l.x > -1.3f && !r->open) { // carried on to the next stop
+            if (q.bus == transit.ridden) q.state = Person::Aboard;
+            else q.bus = -1;
+            return true;
+        }
+        if (r->open) r->busy = std::max(r->busy, .25f);
+        q.inside = true;
+        const V kerb = a->body.world(V{-2.1f, 0, z});
+        const bool waits = q.wait < 0 || r->door < .95f || (l.x > -.5f && fabsf(l.z - z) < .4f && taken(P{kerb.x, kerb.z}, .62f));
+        tread(q, *a, waits ? V{0, 0, l.z} : l.x > -.35f && fabsf(l.z - z) > .20f ? V{-.02f, 0, z} : V{-2.5f, 0, z}, 1.15f, dt);
+        if (l.x < -2.1f) { // on the footpath
+            q.inside = false; q.bus = 0; q.stop = -1; q.state = Person::Going; q.wait = 0;
+            const Edge &e = edges[size_t(q.edge)];
+            q.s = project(e, P{q.p.x, q.p.z});
+            P d;
+            const P on_ = on(e, q.s, 0, &d);
+            q.lateral = std::clamp(simd_dot(P{q.p.x, q.p.z} - on_, leftOf(d)), -e.right, e.left);
+            q.way = dice() < .5f ? 1 : -1;
+        }
+        return true;
+    }
     bool taken(P w, float apart) const {
         for (auto &q : people) if (simd_distance_squared(P{q->p.x, q->p.z}, w) < apart * apart) return true;
         return false;
@@ -521,6 +746,18 @@ class Crowd {
         return out;
     }
     // Movement -------------------------------------------------------------------------------------------
+    // Whether a vehicle that is not going to stop reaches a crossing within some seconds, along its lane and round the bends.
+    bool reached(const Agent &a, P from, P to, float within) const {
+        const float half = a.machine().length / 2, far = a.v * within + half + 1, near = simd_distance(P{a.body.p.x, a.body.p.z}, (from + to) / 2) - simd_distance(from, to) / 2;
+        if (far < near) return false;
+        const P e = to - from;
+        for (float d = std::max(0.f, near - 6); d < far; d += 1.5f) {
+            const auto there = traffic.ahead(a, d);
+            const P w = P{there.at.x, there.at.z} - from;
+            if (simd_distance(w, e * std::clamp(simd_dot(w, e) / std::max(.01f, simd_length_squared(e)), 0.f, 1.f)) < 1.7f) return true;
+        }
+        return false;
+    }
     bool mayCross(const Gate &g, P from, P to, const Person &q) const {
         const auto &net = traffic.net;
         if (g.signal) {
@@ -528,6 +765,10 @@ class Crowd {
                 const auto &x = net.crossings[size_t(c)];
                 if (x.signal >= 0 && traffic.signals.at(x.signal, x.approach, Signals::Walk) > .5f) return false;
             }
+            // Let whoever comes through at the last moment go by.
+            if (from.x != to.x || from.y != to.y)
+                for (auto &a : traffic.agents)
+                    if (a->v > 3 && a->a > -1.5f && fabsf(a->body.p.y - q.p.y) < 4 && simd_distance_squared(P{a->body.p.x, a->body.p.z}, from) < 50 * 50 && reached(*a, from, to, 2.8f)) return false;
             return true;
         }
         // Look both ways: nothing may reach the crossing before we are over. Patience shortens the gap.
@@ -544,7 +785,12 @@ class Crowd {
         for (auto &a : traffic.agents) {
             P at_{a->body.p.x, a->body.p.z};
             if (fabsf(a->body.p.y - q.p.y) > 4) continue;
-            if (simd_distance_squared(at_, mid) < 75 * 75 && coming(at_, P{a->body.v.x, a->body.v.z}, a->machine().length / 2)) return false;
+            const float gap = simd_distance(at_, mid), half = a->machine().length / 2;
+            if (gap > 75) continue;
+            if (a->wrecked || a->v < .7f) { if (gap < half + 1.2f) return false; }
+            else if (reached(*a, from, to, need)) return false;
+            // Whoever has let people cross for a while may go first.
+            if (a->blocked > 6 && q.wait < 14 && gap < half + 9 && simd_dot(mid - at_, heading(a->yaw)) > 0) return false;
         }
         for (auto &h : traffic.hazards) if (h.owner == 0 && h.level(q.p.y) && coming(h.at, h.v, h.length / 2)) return false;
         return true;
@@ -553,6 +799,17 @@ class Crowd {
         P w{q.p.x, q.p.z}, goal = w;
         float pace = q.pace;
         q.wait += dt;
+        if (q.state == Person::Aboard) { // they ride along
+            const Agent *a = traffic.find(q.bus);
+            if (!a) { q.bus = -1; return; }
+            q.p = a->body.world(V{0, build::busFloor, q.berth});
+            q.v = P{a->body.v.x, a->body.v.z};
+            q.yaw = q.face = a->body.q.yaw();
+            q.moving *= expf(-dt * 8);
+            q.lean = -1; // tells the shader that this one is in a bus
+            q.idleAt += dt * 12;
+            return;
+        }
         if (q.state == Person::Fallen) {
             q.v *= 1 - std::min(1.f, dt * 3);
             if (q.wait > 4.5f) { q.leanTo = 0; if (q.lean < .06f) { q.state = q.edge >= 0 ? Person::Going : Person::Standing; q.stay = 20; } }
@@ -563,23 +820,20 @@ class Crowd {
             q.stay -= dt;
             if (q.stay < 0 && q.edge >= 0) { q.state = Person::Going; q.stay = 0; }
         } else if (q.state == Person::Boarding) {
-            Agent *a = nullptr;
-            for (auto &b : traffic.agents) if (b->id == q.bus) a = b.get();
-            auto *r = a ? transit.runOf(q.bus) : nullptr;
-            if (!r || !r->open) { q.state = Person::Standing; q.bus = 0; }
-            else if (q.wait > 0) {
-                float z = -a->machine().length / 2 + 1.0f;
-                V out = a->body.world(V{-1.75f, 0, z}), in = a->body.world(V{-.95f, 0, z});
-                goal = P{out.x, out.z};
-                if (simd_distance(w, goal) < .5f || a->body.local(q.p).x > -1.7f) goal = P{in.x, in.z};
-                if (a->body.local(q.p).x > -1.25f) { q.bus = -1; return; } // aboard
-            }
+            if (board(q, w, goal, pace, dt)) return;
+        } else if (q.state == Person::Leaving) {
+            alight(q, dt);
+            return;
+        } else if (q.state == Person::Joining) {
+            goal = q.home;
+            if (simd_distance(w, goal) < .3f || q.stuck > 5) { q.state = Person::Standing; q.stay = 1e6f; q.stuck = 0; }
         } else if (q.edge >= 0) {
             const Edge *e = &edges[size_t(q.edge)];
             if (q.way > 0 ? q.s >= e->length - .35f : q.s <= .35f) { if (!next(q)) return; e = &edges[size_t(q.edge)]; }
             // Wait at the kerb until it is our turn.
             bool hold = false;
             q.gate = -1;
+            q.exposed = false;
             for (int g = e->gate; g < e->gate + e->gates; ++g) {
                 const Gate &x = gates[size_t(g)];
                 float enter = q.way > 0 ? x.from - q.s : q.s - x.to; // distance to the kerb ahead
@@ -589,12 +843,15 @@ class Crowd {
                     for (int c : x.crossings) ++traffic.walkers[size_t(c)];
                     // Hurry when the figure starts flashing.
                     pace = std::max(pace, 1.45f);
-                    if (x.signal && !mayCross(x, w, w, q)) pace = std::max(pace, 2.0f);
+                    const bool late = x.signal && !mayCross(x, w, w, q);
+                    if (late) pace = std::max(pace, 2.0f);
+                    q.exposed = late || !x.signal;
                 } else if (enter >= 0 && enter < 1.1f + .5f * pace) {
                     P a = on(*e, q.way > 0 ? x.from : x.to, 0), b = on(*e, q.way > 0 ? x.to : x.from, 0);
                     if (enter < 1.5f && !mayCross(x, a, b, q)) hold = true;
                 }
             }
+            if (q.gate >= 0) hold = false; // off this road first, and wait for the next one on the island
             if (hold) {
                 if (q.state != Person::AtKerb) { q.state = Person::AtKerb; q.wait = 0; q.idle = dice() < .3f ? Figures::LookAround : dice() < .4f ? Figures::Text_ : Figures::Waiting; }
                 P d;
@@ -614,13 +871,14 @@ class Crowd {
         P want{0, 0};
         float far = simd_distance(goal, w);
         if (far > .06f) want = (goal - w) / far * std::min(pace, far * 2.2f);
-        if (q.state == Person::Going || q.state == Person::Boarding) {
+        const bool walks = q.state == Person::Going || q.state == Person::Boarding || q.state == Person::Joining;
+        if (walks) {
             // Whoever cannot get on for a while comes closer to others, then tries the other side, and at last turns back.
             const bool held = simd_length(want) > .5f && simd_length(q.v) < .25f && q.startled <= 0;
             q.stuck = held ? q.stuck + dt : std::max(0.f, q.stuck - 2 * dt);
             const float ease = std::clamp((q.stuck - 1.2f) / 2, 0.f, 1.f);
             if (q.stuck == 0) q.tries = 0;
-            if (q.stuck > 7 && q.edge >= 0) {
+            if (q.stuck > 7 && q.edge >= 0 && q.state == Person::Going) {
                 const Edge &e = edges[size_t(q.edge)];
                 if (++q.tries > 1) q.way = -q.way, q.tries = 0;
                 else q.lateral = -e.right + dice() * (e.left + e.right);
@@ -647,7 +905,7 @@ class Crowd {
             want = clear(w, q.p.y, q.v, off > .15f ? back / off * std::min(.8f, off * 1.4f) : P{0, 0}, 1.3f, 1.1f, .02f, &q, true);
             if (simd_length(want) < .12f) want = P{0, 0};
         }
-        if (q.state == Person::Going || q.state == Person::Boarding) q.home = P{0, 0};
+        if (q.state == Person::Going) q.home = P{0, 0};
         if (q.startled > 0) { q.startled -= dt; want *= .15f; }
         dodge(q, w, want, dt);
         q.v += Course::limit((want - q.v) * (1 - expf(-dt * 7)), (simd_length(want) > 3 || q.state == Person::Boarding ? 7.f : 3.2f) * dt);
@@ -691,6 +949,11 @@ class Crowd {
         const float reach_ = pace * horizon;
         things.near(w + f * (reach_ * .45f), reach_ * .62f, [&](const Obstacles::Wall &l, int) { if (y + .5f < l.high && y + 1.7f > l.low) walls.push_back(l); },
                     [&](const Obstacles::Post &l, int) { if (l.kind >= 0 && y + .5f < l.high && y + 1.7f > l.low) { posts.push_back(l.at - w); sizes.push_back(l.radius); } });
+        for (auto &b : boxes) {
+            if (simd_length_squared(b.v) > .5f || fabsf(b.y - y) > 2.5f || simd_distance_squared(b.at, w) > sq(reach_ + b.length / 2)) continue;
+            const P f_ = b.f * (b.length / 2), l = leftOf(b.f) * b.half, c[] = {b.at + f_ + l, b.at + f_ - l, b.at - f_ - l, b.at - f_ + l};
+            for (int k = 0; k < 4; ++k) walls.push_back({c[k], c[(k + 1) % 4], b.y - 1, b.y + 2});
+        }
         // Seconds until somebody of this size at `gap` would be touched, both keeping their velocity.
         auto meets = [&](P gap, P u, float apart) {
             const float a = simd_length_squared(u), b = simd_dot(gap, u), c = simd_length_squared(gap) - apart * apart;
@@ -748,6 +1011,14 @@ class Crowd {
         }, [&](const Obstacles::Post &l, int) {
             if (l.kind >= 0 && y + .5f < l.high && y + 1.7f > l.low) way.person(l.at - w, v, P{0, 0}, l.radius + bodyRadius + .08f, 1.6f, 1);
         });
+        if (me) for (auto &b : boxes) {
+            const P d = w - b.at;
+            const float along = simd_dot(d, b.f), across = simd_dot(d, leftOf(b.f));
+            if (fabsf(along) > b.length / 2 + 2 || fabsf(across) > b.half + 1.6f || fabsf(b.y - y) > 2.5f) continue;
+            const P off = b.f * (along - std::clamp(along, -b.length / 2, b.length / 2)) + leftOf(b.f) * (across - std::clamp(across, -b.half, b.half));
+            const float far = simd_length(off);
+            if (far > 1e-3f) way.wall(off / far, far - .30f, std::clamp(simd_dot(b.v, off / far), 0.f, 1.2f) * (far < 1.2f));
+        }
         const float apart = 2 * bodyRadius + .06f + comfort * std::clamp(1 - float(crush - 2) / 7, 0.f, 1.f);
         for (auto &o : about) way.person(o.gap, v, o.v, apart, horizon, o.shares ? .5f : 1);
         // Leave a good step to whoever walks in front.
@@ -761,16 +1032,16 @@ class Crowd {
         return way.best(want, most);
     }
     // Bodies are solid. Whoever still runs into somebody goes no further, and both feel it.
-    void touch() {
+    void touch(float dt) {
         for (int pass = 0; pass < 2; ++pass)
             for (auto &q : people) {
-                if (q->state == Person::Fallen || q->bus < 0) continue;
+                if (q->state == Person::Fallen || q->bus < 0 || q->inside) continue;
                 for (int i = -1; i <= 1; ++i)
                     for (int j = -1; j <= 1; ++j) {
                         auto it = cells.find(key(q->p.x + float(i) * 4, q->p.z + float(j) * 4));
                         if (it == cells.end()) continue;
                         for (auto *o : it->second) {
-                            if (o->id <= q->id || o->state == Person::Fallen || o->bus < 0 || fabsf(o->p.y - q->p.y) > 1.3f) continue;
+                            if (o->id <= q->id || o->state == Person::Fallen || o->bus < 0 || o->inside || fabsf(o->p.y - q->p.y) > 1.3f) continue;
                             P d{o->p.x - q->p.x, o->p.z - q->p.z};
                             const float l = simd_length(d);
                             if (l >= 2 * bodyRadius) continue;
@@ -787,6 +1058,32 @@ class Crowd {
                         }
                     }
             }
+        // Vehicles push whoever stands against them aside.
+        for (auto &q : people) if (!q->inside && q->bus >= 0) {
+            P w{q->p.x, q->p.z};
+            for (auto &b : boxes) {
+                if (fabsf(b.y - q->p.y) > 2.5f) continue;
+                const P d = w - b.at;
+                const float along = simd_dot(d, b.f), across = simd_dot(d, leftOf(b.f)), in = b.half + .23f - fabsf(across), end = b.length / 2 + .23f - fabsf(along);
+                if (in <= 0 || end <= 0) continue;
+                const float most = 2.4f * dt;
+                if (in < end) w += leftOf(b.f) * (across > 0 ? 1.f : -1.f) * std::min(in, most);
+                else w += b.f * (along > 0 ? 1.f : -1.f) * std::min(end, most);
+            }
+            q->p.x = w.x; q->p.z = w.y;
+        }
+    }
+    // The outlines of the vehicles around, for people on foot.
+    struct Box { P at, f, v; float half, length, y; };
+    std::vector<Box> boxes;
+    void solids() {
+        boxes.clear();
+        auto put = [&](const Vehicle &v) {
+            const V f = v.forward();
+            if (simd_distance_squared(P{v.p.x, v.p.z}, viewer) < sq(reach + 20)) boxes.push_back({P{v.p.x, v.p.z}, simd_normalize(P{f.x, f.z} + P{1e-6f, 0}), P{v.v.x, v.v.z}, v.machine->width / 2, v.machine->length, v.p.y});
+        };
+        for (auto &a : traffic.agents) { put(a->body); if (a->joined) put(a->rear); }
+        for (auto &h : traffic.hazards) if (h.owner == 0 || h.owner >= 100000) boxes.push_back({h.at, heading(h.yaw), h.v, h.half, h.length, h.y});
     }
     // Out of any wall into which somebody has been pushed.
     void bay(Person &q) {
@@ -802,7 +1099,7 @@ class Crowd {
     void dodge(Person &q, P w, P &want, float) {
         // Get out of the way of a car that is about to arrive, and fall over if it does.
         for (auto &h : traffic.hazards) {
-            if (h.owner == -1 || !h.level(q.p.y)) continue;
+            if (h.owner < 0 || !h.level(q.p.y)) continue;
             float speed = simd_length(h.v);
             P d = w - h.at;
             float l = simd_length(d);
@@ -822,13 +1119,17 @@ class Crowd {
     }
     void advance(Person &q, float dt, P w, float) {
         w += q.v * dt;
-        float speed = simd_length(q.v);
         auto h = floor.under(w.x, w.y, q.p.y, .45f);
         if (h.found && q.p.y - h.y < 1.6f) { q.p.x = w.x; q.p.z = w.y; q.p.y += (h.y - q.p.y) * std::min(1.f, dt * 14); }
         else q.v = P{0, 0};
         if (q.edge >= 0 && q.state != Person::Fallen) q.s = project(edges[size_t(q.edge)], P{q.p.x, q.p.z});
-        // Turn the body, and blend standing, walking and running.
-        float to = q.startled > 0 ? q.face : speed > .25f && (q.state == Person::Going || q.state == Person::Boarding || speed > .7f) ? yawOf(q.v / speed) : q.state == Person::Going ? q.yaw : q.face;
+        gait(q, dt);
+    }
+    // Turn the body, and blend standing, walking and running.
+    void gait(Person &q, float dt) {
+        const float speed = simd_length(q.v);
+        const bool walks = q.state == Person::Going || q.state == Person::Boarding || q.state == Person::Joining || q.state == Person::Leaving;
+        float to = q.startled > 0 ? q.face : speed > .25f && (walks || speed > .7f) ? yawOf(q.v / speed) : q.state == Person::Going ? q.yaw : q.face;
         // Whoever makes way for somebody takes a step aside but goes on looking where they are going.
         if (q.state == Person::Going && q.startled <= 0 && q.stuck < 1.2f && simd_length_squared(q.wish) > .1f)
             to = q.toward + std::clamp(remainderf(yawOf(speed > .05f ? q.v / speed : heading(q.toward)) - q.toward, 2 * pi) * std::clamp((speed - .3f) / .8f, 0.f, 1.f), -.6f, .6f);
@@ -853,7 +1154,7 @@ class Crowd {
         static thread_local std::vector<float> weight;
         weight.assign(list.size(), 0);
         for (size_t i = 0; i < list.size(); ++i) {
-            if (list[i] == q.edge) continue;
+            if (list[i] == q.edge || !walkable(list[i])) continue;
             const Edge &o = edges[size_t(list[i])];
             P f;
             bool fwd = o.a == node;
@@ -863,11 +1164,17 @@ class Crowd {
             float c = (busyNow(o) + .3f) * (turn > .6f ? 3.2f : turn > -.3f ? 1.f : .15f);
             if (o.gates) c *= .55f;
             if (o.a == o.b) c *= .2f;
+            if (at[size_t(fwd ? o.b : o.a)].size() < 2) c *= .08f; // it leads to a door or nowhere
             total += weight[i] = c;
         }
         if (total <= 0) {
-            // A doorway or a dead end.
-            if (list.size() <= 1) { q.stay = -1; q.way = -q.way; if (e.length < 4 || dice() < .8f) { q.bus = -1; return false; } }
+            // A doorway or a dead end. They look at it for a while and walk back, and go in when nobody is looking.
+            q.leaves = true;
+            q.way = -q.way;
+            q.state = Person::Standing;
+            q.stay = dice.range(5, 25);
+            q.idle = dice() < .5f ? Figures::LookAround : dice() < .5f ? Figures::Text_ : Figures::Waiting;
+            q.face = yawOf(d);
             return true;
         }
         float t = dice() * total;

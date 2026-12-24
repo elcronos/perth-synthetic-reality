@@ -203,7 +203,24 @@ class Traffic {
     std::function<int(Agent &, int, int)> choose; // movement for a bus at the end of the street some legs on, from a lane, or -1
     std::function<float(Agent &, float)> hold;  // extra stopping distance ahead for a bus at its stop
     std::function<int(Agent &)> keepTo;         // lane a bus needs for its next stop, or -1
+    std::function<float(const Agent &)> drawIn; // how far a bus moves over to the kerb of its stop
     bool sees(P p) const { return visible(p); }
+    // Where the road ends on the left of a street, in metres from its middle: at the first step up. from: where to begin.
+    float kerbAt(const Network::Link &l, float s, float from, float most) const {
+        auto q = net.on(l, s, from);
+        auto g = floor.about(q.at.x, q.at.z, q.at.y, .62f);
+        if (!g.found) return 1e9f;
+        float y = g.y;
+        for (float x = from + .05f; x < from + most; x += .05f) {
+            q = net.on(l, s, x);
+            g = floor.about(q.at.x, q.at.z, y, .62f);
+            if (!g.found) return 1e9f;
+            if (g.y - y > .05f) return x;
+            y = g.y;
+        }
+        return 1e9f;
+    }
+    Agent *find(int id) const { for (auto &a : agents) if (a->id == id) return a.get(); return nullptr; }
     // True where a vehicle reaching half metres to the front and back would stand clear of everything on the road.
     bool room(P at, P dir, float half) const {
         auto clear = [&](P p, P way, float length, float width) {
@@ -381,7 +398,9 @@ class Traffic {
             float across = simd_dot(e, leftOf(there.dir)), space = far - nose - deep, run = std::max(0.f, space);
             float swing = a.round != 0 ? std::min(run * .6f, .09f * run * run + fabsf(a.slope) * (run + 1)) : run * .3f;
             float drift = std::clamp(a.round - a.side, -swing, swing), room = wide + a.machine().width / 2;
-            if (fabsf(across - drift) > room + (a.round != 0 ? .08f : .30f)) continue;
+            // Somebody on foot who comes this way will be in the lane by then.
+            const float comes = h.owner == -1 || h.owner == -2 ? std::clamp(-simd_dot(h.v, leftOf(there.dir)) * (across > 0 ? 1.f : -1.f), 0.f, 1.5f) * 2.2f : 0;
+            if (fabsf(across - drift) > room + (a.round != 0 ? .08f : .30f) + comes) continue;
             float moving = std::max(0.f, simd_dot(h.v, there.dir));
             bool still = simd_length(h.v) < .4f;
             across += a.side - (a.turn >= 0 && a.s + far > t->length ? t->shift : 0); // from the middle of the lane there
@@ -716,6 +735,7 @@ class Traffic {
     float aim(const Agent &a) const {
         if (a.round != 0) return a.round;
         if (a.hold > 0) return a.side;
+        if (a.trip >= 0 && a.turn < 0 && drawIn) if (const float x = drawIn(a); x > 0) return x;
         // Begin to move across before a lane that starts to one side of this one.
         const Network::Turn *t = a.turn >= 0 ? &net.turns[size_t(a.turn)] : a.next >= 0 ? &net.turns[size_t(a.next)] : nullptr;
         if (!t || t->shift == 0) return 0;

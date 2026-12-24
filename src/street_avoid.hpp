@@ -49,9 +49,10 @@ class Course {
     void behind(P f, float most) {
         if (count < room) rules[count++] = {-f, -most, false};
     }
-    // Something that does not move. away: the direction from it to here. free: metres left before touching it.
-    void wall(P away, float free) {
-        if (count < room) rules[count++] = {away, std::min(.9f, -free / .45f), true};
+    // Something solid. away: the direction from it to here. free: metres left before touching it. closer: how fast it
+    // comes this way by itself.
+    void wall(P away, float free, float closer = 0) {
+        if (count < room) rules[count++] = {away, std::min(.9f, -free / .45f + closer), true};
     }
     P best(P want, float most) const {
         P v = limit(want, most);

@@ -30,6 +30,7 @@ DRAWS = [
     ("Bell Tower", 330, -90, 120, 9, 3), ("Royal Perth Hospital", 1010, -760, 150, 9, 3), ("West Perth", -1150, -1080, 280, 6, 2),
     ("Adelaide Terrace", 1000, -330, 380, 5, 2), ("Perth Zoo", 60, 1650, 200, 5, 1), ("Angelo Street", 130, 2090, 200, 5, 1),
 ]
+OPEN = {"London Court"}  # passages through buildings that the model leaves open
 BASE = {"pedestrian": 3.0, "footway": 0.5, "path": 0.25, "steps": 0.5, "cycleway": 0.8, "track": 0.1}
 
 
@@ -59,8 +60,10 @@ def main(build, out):
 
     # Keep outdoor ways inside the region. Bridges carry their own level.
     ways, use = [], Counter()
-    for wid, nodes, t in osm["ways"]:
-        if t["highway"] not in WALK or t["highway"] == "corridor" or t.get("indoor") == "yes" or t.get("tunnel") in ("yes", "building_passage"):
+    for wid, nodes, t in sorted(osm["ways"], key=lambda w: w[2].get("tunnel") == "building_passage"):
+        # A passage through a building ends at its doors, except for the two of London Court, which are open to walk through.
+        passage = t.get("tunnel") == "building_passage"
+        if t["highway"] not in WALK or t["highway"] == "corridor" or t.get("indoor") == "yes" or t.get("tunnel") == "yes" or passage and t.get("name") not in OPEN:
             continue
         shut = t.get("access") in ("private", "no") and t["highway"] != "pedestrian" and t.get("foot") not in ("yes", "designated")
         if shut or t.get("foot") == "no" or t.get("layer", "0").startswith("-") or t.get("area") == "yes" and t["highway"] == "footway":

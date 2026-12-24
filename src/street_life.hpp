@@ -491,6 +491,8 @@ class Life {
         for (auto &a : traffic.agents) if (a->wrecked) put(a->body, a->id);
         for (auto &p : parked) if (p.body.travelled != 0 || p.body.dynamic) put(p.body, p.body.id);
         if (person) traffic.hazards.push_back({{personAt.x, personAt.z}, {personV.x, personV.z}, .35f, .7f, 0, -1, 5, personAt.y});
+        // Drivers brake for everybody who is on the road.
+        for (auto &q : crowd.people) if (q->gate >= 0 && q->stuck < 4 && !q->inside && q->state != Person::Standing) traffic.hazards.push_back({{q->p.x, q->p.z}, q->v, .35f, .7f, 0, q->exposed ? -2 : -3, 12, q->p.y});
     }
 };
 } // namespace street

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 
 using namespace street;
 
@@ -573,6 +574,62 @@ static void checkCrowd(Scene &s) {
     }
 }
 
+// Nobody appears or vanishes while somebody looks: in London Court, whose paths run through both of its arches, in the
+// mall and on the Terrace. Everybody who takes a bus goes in by the front door while it is open, one after another, and
+// nobody is left in the road or run into.
+static void checkComings(Scene &s) {
+    struct Place { const char *name; P from, to; double hour; int seconds; bool stop; };
+    for (auto &w : {Place{"London Court", {359.5f, -542.8f}, {380, -593}, 12.6, 75, false}, Place{"London Court from the Terrace", {347.6f, -513.6f}, {353.2f, -527}, 15.6, 75, false},
+                    Place{"Hay Street Mall", {372, -640}, {330, -656}, 12.3, 60, false}, Place{"Beaufort Street, at the museum", {708.4f, -1107.4f}, {707.6f, -1117}, 12.5, 560, true}}) {
+        Life l(s);
+        const double t = day + w.hour * 3600;
+        const P look = simd_normalize(w.to - w.from);
+        const V eye{w.from.x, s.floor.height(w.from.x, w.from.y, s.ground.surface(w.from.x, w.from.y) + 1.2f) + 1.65f, w.from.y};
+        l.setClock(t);
+        const auto away = s.network.lane(s.network.links[size_t(s.network.nearest(P{-1100, -900}, 200, nullptr, nullptr).link)], 5, 0);
+        l.begin(away.at, yawOf(away.dir)); // the car stands far away
+        l.occupied = false;
+        l.crowd.lookFrom(eye, V{look.x, 0, look.y}, 55, 1.25f);
+        std::map<int, std::pair<V, bool>> was;
+        std::map<int, int> state;
+        std::set<int> met;
+        int appeared = 0, vanished = 0, on = 0, off = 0, wrong = 0;
+        float run = 0; // seconds that anybody spent inside a vehicle
+        for (int i = 0; i < 60 * w.seconds; ++i) {
+            l.setClock(t + i / 60.);
+            l.step(1 / 60.f, w.from, look);
+            std::map<int, std::pair<V, bool>> now;
+            for (auto &q : l.crowd.people) {
+                if (q->bus < 0) continue;
+                now[q->id] = {q->p, q->inside};
+                on += q->inside && q->state == Person::Boarding && !was[q->id].second;
+                off += state.count(q->id) && state[q->id] == Person::Leaving && q->state == Person::Going;
+                state[q->id] = q->state;
+                if (q->inside) { // through a door that is open
+                    const Agent *a = l.traffic.find(q->bus);
+                    const V at = a->body.local(q->p);
+                    const auto d = Crowd::doorsOf(*a);
+                    wrong += at.x < -1.05f && at.x > -1.45f && (l.transit.runOf(a->id)->door < .9f || std::min(fabsf(at.z - d.front), fabsf(at.z - d.middle)) > .45f);
+                    continue;
+                }
+                if (simd_distance(P{q->p.x, q->p.z}, w.from) < 90) met.insert(q->id);
+                for (auto *v : l.bodiesNear(q->p, 1)) {
+                    const V at = v->local(q->p);
+                    if (fabsf(q->p.y - v->p.y) < 2.5f && fabsf(at.x) < v->machine->width / 2 - .08f && fabsf(at.z) < v->machine->length / 2 - .08f) run += 1 / 60.f;
+                }
+            }
+            if (i) for (auto &q : now) if (!was.count(q.first) && !q.second.second && l.crowd.seen(q.second.first)) ++appeared;
+            for (auto &q : was) if (!now.count(q.first) && !q.second.second && l.crowd.seen(q.second.first)) ++vanished;
+            was = now;
+        }
+        printf("%s: of %zu people in %d s, %d appeared and %d vanished in view", w.name, met.size(), w.seconds, appeared, vanished);
+        if (w.stop) printf("; %d got on a bus and %d got off, %d frames in a wrong place", on, off, wrong);
+        printf("; %.1f s in the way of a vehicle\n", run);
+        assert(!vanished && appeared <= w.seconds / 200 && !wrong && run < .5f);
+        if (w.stop) assert(on > 8 && off > 2);
+    }
+}
+
 // The player walks through London Court and through nobody in it. Who is run into sways, or falls if it was at a run.
 static void checkMeeting(Scene &s) {
     Play p(s);
@@ -1024,6 +1081,7 @@ int main() {
     checkPeople(s);
     checkTower(s);
     checkCrowd(s);
+    checkComings(s);
     checkMeeting(s);
     checkMalls(s);
     checkPlay(s);

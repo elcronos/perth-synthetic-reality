@@ -13,14 +13,14 @@ class Transit {
     struct Path { int mode, leg, legs, line, points; };
     struct Pattern { int path, first, count; };
     struct Trip { int pattern, profile, start, service, head, mode; };
-    struct Stop { P at; std::string name; int link = -1; float s = 0, side = 0; V kerb{0, 0, 0}; P dir{0, 1}; };
+    struct Stop { P at; std::string name; int link = -1; float s = 0, side = 0; V kerb{0, 0, 0}; P dir{0, 1}; float over = -1; }; // over: from the lane to the kerb, for a bus
     struct Run { // a bus on the street
         int trip = -1, agent = 0, next = 0;
         size_t leg = 0;
         double day = 0;
         float door = 0, dwell = 0, before = 0;
         bool open = false, done = false, served = false; // served: people have been told the doors are open
-        int boarded = 0;
+        float busy = 0; // people are still getting on or off, for this many seconds at least
     };
     struct Call { std::string number, head; double when; int trip; };
 
@@ -68,6 +68,7 @@ class Transit {
         traffic.choose = [this](Agent &a, int on, int lane) { return choose(a, on, lane); };
         traffic.hold = [this](Agent &a, float dt) { return hold(a, dt); };
         traffic.keepTo = [this](Agent &a) { return lane(a); };
+        traffic.drawIn = [this](const Agent &a) { return over(a); };
     }
     // Stay on real days: beyond the published range, use the same weekday in its last full week.
     void setClock(double unix) {
@@ -340,6 +341,23 @@ class Transit {
         }
         return std::max(.05f, d);
     }
+    // Buses pull over until their side is a hand's breadth from the kerb.
+    float over(const Agent &a) {
+        const Run *r = runOf(a.id);
+        const int stop = r ? nextStop(*r) : -1;
+        if (stop < 0 || stops[size_t(stop)].link != a.link || a.lane != 0) return 0;
+        Stop &o = stops[size_t(stop)];
+        const float d = o.s - a.s;
+        if (d > 32 || d < -8 || (!r->open && r->door > 0)) return 0;
+        if (o.over < 0) {
+            const auto &l = net.links[size_t(o.link)];
+            const float middle = net.laneOffset(l, 0);
+            float kerb = 1e9f;
+            for (float back : {0.f, 3.f, 6.f, 9.f, 12.f}) kerb = std::min(kerb, traffic.kerbAt(l, std::max(0.f, o.s - back), middle + 1, 3.2f));
+            o.over = kerb > 1e8f ? 0 : std::clamp(kerb - middle - a.machine().width / 2 - .16f, 0.f, 1.5f);
+        }
+        return o.over;
+    }
     int lane(const Agent &a) const {
         auto it = runs.find(a.id);
         if (it == runs.end()) return -1;
@@ -356,15 +374,15 @@ class Transit {
         if (r.open) {
             r.dwell += dt;
             r.door = std::min(1.f, r.door + dt / 1.1f);
-            // Leave on time, once people have had a chance to board. Late buses wait less.
+            r.busy = std::max(0.f, r.busy - dt);
+            // Leave on time, but not before everybody is on board. Nobody holds up a bus for ever.
             double behind = late(r);
             float least = 7 + float(mix32(uint32_t(r.trip * 31 + r.next)) % 8);
-            if (r.dwell > least + r.boarded * 1.2f && (behind > -2 || r.dwell > 150)) {
+            if (r.dwell > least && (r.busy <= 0 || r.dwell > 80) && (behind > -2 || r.dwell > 150)) {
                 r.done |= last(r);
                 if (r.done && r.agent == ridden) return; // everybody has to get off here
                 r.open = r.served = false;
-                r.dwell = 0;
-                r.boarded = 0;
+                r.dwell = r.busy = 0;
                 ++r.next;
             }
         } else r.door = std::max(0.f, r.door - dt / 1.1f);
