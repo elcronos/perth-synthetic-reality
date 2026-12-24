@@ -551,15 +551,29 @@ inline void memorial(std::vector<float> &mesh, const World &world) {
     for (float s : {-1.f, 1.f}) {
         m.box(s * 6.59f, -2.f, 6.82f, 1.12f, 4.54f, 2.19f, granite, 25);
         m.box(s * 6.59f, 2.52f, 6.89f, 1.19f, .14f, 2.27f, dressed);
-        // Bronze wreaths centred on the two side blocks.
-        for (int i = 0; i < 24; i++) {
-            float angle = i * M_PI / 12;
-            V centre = m.at(s * 6.59f, 1.85f, 6.834f);
-            V radial = m.right * cosf(angle) + m.up * sinf(angle);
-            V tangent = m.up * cosf(angle) - m.right * sinf(angle);
-            V p = centre + radial * .301f, q = p + tangent * .071f;
-            m.quad(p - tangent * .067f, q - radial * .076f, q + front * .064f,
-                   q + radial * .076f, front, V{.221f, .194f, .106f});
+        // Bronze wreaths centred on the two side blocks: two branches of laurel that rise from a bow and meet at the top.
+        V centre = m.at(s * 6.59f, 1.85f, 6.834f);
+        const V dark{.235f, .205f, .115f};
+        auto leaf = [&](V root, V way, float length, float broad, float shade) {
+            V side = simd_cross(front, way), tip = root + way * length + front * .010f, spine = root + way * length * .45f + front * .034f;
+            m.quad(root, spine + side * broad - front * .022f, tip, spine, front, dark * shade);
+            m.quad(root, spine, tip, spine - side * broad - front * .022f, front, dark * shade * .86f);
+        };
+        for (float half : {-1.f, 1.f})
+            for (int i = 0; i < 13; i++) {
+                float angle = -1.5708f + half * (.17f + i * .222f);
+                V radial = m.right * cosf(angle) + m.up * sinf(angle);
+                V along = (m.up * cosf(angle) - m.right * sinf(angle)) * half;
+                V stem = centre + radial * .295f + front * .012f;
+                for (int k = 0; k < 3; k++) { // the inner leaf, the outer one, and the one on top of them
+                    float out = k == 0 ? -.80f : k == 1 ? .80f : .10f;
+                    leaf(stem + front * (.006f * k) + along * (.018f * k), simd_normalize(along + radial * out), k == 2 ? .098f : .110f, .023f, .86f + .07f * float((i * 5 + k * 3) % 5));
+                }
+            }
+        for (float half : {-1.f, 1.f}) { // the bow with its two ends
+            V foot = centre - m.up * .300f + front * .030f;
+            leaf(foot, simd_normalize(m.right * half + m.up * .35f), .120f, .036f, 1.15f);
+            leaf(foot, simd_normalize(m.right * half * .55f - m.up), .150f, .024f, 1.05f);
         }
         m.shaft(s * 5.98f, 1.43f, .85f, 13.56f, .077f, .055f, white, 12);
         m.shaft(s * 5.98f, 14.94f, .85f, .142f, .107f, .082f, m.bronze, 8, 9);
