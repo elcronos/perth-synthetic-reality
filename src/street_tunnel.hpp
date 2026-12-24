@@ -112,7 +112,7 @@ class Tunnel {
             for (auto &o : openings) if (o.bore == int(n)) (o.entry ? in : out) = &mouths[size_t(o.mouth)];
             for (size_t k = 0; k + 1 < b.rows.size(); ++k) {
                 Station p = b.rows[k], q = b.rows[k + 1];
-                const float span = std::max(.5f, q.s - p.s), over = 4;
+                const float span = std::max(.5f, q.s - p.s), over = 9;
                 auto extend = [&](Station &e, const Station &f, float by) { // a little further, in front of the portal
                     e.left += (e.left - f.left) * (by / span); e.right += (e.right - f.right) * (by / span); e.s += (e.s > f.s ? by : -by);
                 };

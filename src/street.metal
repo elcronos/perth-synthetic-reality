@@ -49,15 +49,19 @@ float openness(float3 p,float3 n,constant Frame &f,texture2d<float> open,texture
 }
 // The Northbridge Tunnel: where a point lies in it, from the map that src/street_tunnel.hpp makes. That holds metres
 // from the right-hand wall, the height of the road, the heading, and metres since the entrance up to 240, then 480 less
-// the metres to the exit.
-struct Tube {float within,right,up,from,to;float2 way;};
+// the metres to the exit. porch: 1 at a portal, and 0 where its lamps no longer light the road in front of it.
+struct Tube {float within,right,up,from,to,porch;float2 way;};
 Tube tubeAt(float3 p,constant Frame &f,texture2d<float> bores){
-    Tube t;t.within=0.;t.right=0.;t.up=0.;t.from=0.;t.to=0.;t.way=float2(1.,0.);
+    Tube t;t.within=0.;t.right=0.;t.up=0.;t.from=0.;t.to=0.;t.porch=0.;t.way=float2(1.,0.);
     float2 uv=(p.xz-f.bore.xy)*f.bore.zw;
     if(f.bore.z<=0.||any(uv<=0.)||any(uv>=1.))return t;
     float4 b=bores.sample(smoothClamp,uv,level(0.));
     t.right=b.r;t.up=p.y-b.g;t.from=b.a;t.to=480.-b.a;t.way=float2(sin(b.b),-cos(b.b));
-    t.within=t.up>-.7&&t.up<5.5&&b.r>-1.3&&min(t.from,t.to)>0.?1.:0.;
+    if(t.up>-.7&&t.up<5.5&&b.r>-1.3){
+        float deep=min(t.from,t.to);
+        if(deep>0.)t.within=1.;
+        else{float near=smoothstep(-8.5,0.,deep);t.porch=near*near;}
+    }
     return t;
 }
 // The share of the view that is open sky and street, through the nearer portal.

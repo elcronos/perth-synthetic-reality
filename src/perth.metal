@@ -1149,6 +1149,7 @@ kernel void illuminate(uint2 xy [[thread_position_in_grid]],constant Frame &f [[
             if(m==60)deep*=1.+.55*pow4(1.-saturate(-dot(n,d)));
             if(within)color+=flat*((irradiance(n,f)+f.bounce.rgb)*open+tubeLight(tube,n,f))*deep;
             else color+=flat*(irradiance(n,f)*open+f.bounce.rgb*(1.-open)*(.65+.35*n.y))*deep;
+            if(tube.porch>0.)color+=flat*tubeLight(tube,n,f)*tube.porch*deep;
             // Glossy surfaces mirror the street itself, rough ones a blurred sky and pavement.
             float3 soft=mix(irradiance(n,f),irradiance(r,f),.6);
             float3 env=r.y>-.02?mix(skyLight(r,f,sky,3.,table),soft,saturate(rough*2.2-.15)):soft;
