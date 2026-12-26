@@ -34,6 +34,7 @@
     #minimap,
     #bigmap {
       inset: auto;
+      box-sizing: content-box; /* Clicks and map coordinates use the same scale inside the border. */
       cursor: default;
       border: 3px solid #0f141eb8;
       box-shadow: 0 2px 10px #0006;
@@ -139,6 +140,9 @@
     nav {
       gap: 10px;
       flex-wrap: wrap;
+    }
+    nav[hidden] {
+      display: none;
     }
     label {
       font-size: 13px;

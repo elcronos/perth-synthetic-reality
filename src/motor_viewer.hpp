@@ -206,16 +206,7 @@ struct Ride {
             if (shift < -43200)
                 shift += 86400;
         }
-        restock();
-    }
-    // A jump in time changes the traffic, so fill the streets again.
-    void restock() {
-        play->life.setClock(streetTime());
-        play->life.traffic.clear();
-        play->life.transit.runs.clear();
-        play->life.transit.restart();
-        play->life.transit.update(0);
-        play->life.traffic.populate();
+        play->restock(now + shift);
     }
     street::Play::Input controls;
     void liveTick(float dt) {
@@ -224,8 +215,9 @@ struct Ride {
             leavePhoto();
         double t = streetTime();
         if (fabs(t - s.life.now) > 120)
-            restock();
-        s.life.setClock(t);
+            s.restock(t);
+        else
+            s.life.setClock(t);
         s.tick(dt, controls);
         gas = controls.pedal;
         clock += dt;

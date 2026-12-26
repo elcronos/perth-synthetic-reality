@@ -244,6 +244,7 @@ async function start() {
     fleet = new Float32Array(CAR_INSTANCE); // the instances: the player, the traffic, the parked cars
   const TRAFFIC = 160; // moving cars. They stay within 700 m of the player.
   const wall = (px, pz) => gridBlocked(world.grid, px, pz);
+  const blocked = (px, pz) => wall(px, pz) || trafficBlocked(traffic.cars, px, pz);
   const ground = (px, pz) => heightAt(world.height, px, pz);
   // Cars from far away come back on a road near the player, at least `min` metres from it.
   const gather = (min) => recycle(traffic.cars, traffic.net, car.x, car.z, 700, 450, min);
@@ -252,14 +253,16 @@ async function start() {
   function roadSpot(px, pz, heading, reach) {
     const road = nearestRoad(world.roads, px, pz, Math.sin(heading), Math.cos(heading));
     if (road && road.d > reach) return null;
-    const spot = freeSpot(wall, road?.x ?? px, road?.z ?? pz);
+    const spot = freeSpot(blocked, road?.x ?? px, road?.z ?? pz);
     return spot && [...spot, road?.heading ?? openHeading(wall, ...spot, heading)];
   }
   function paint(map, view, north) {
     const ratio = devicePixelRatio;
-    if (map.canvas.width !== Math.round(view.size * ratio)) {
-      map.canvas.width = map.canvas.height = Math.round(view.size * ratio);
+    const pixels = Math.round(view.size * ratio);
+    if (map.canvas.width !== pixels || map.canvas.height !== pixels || map.sizeCSS !== view.size) {
+      map.canvas.width = map.canvas.height = pixels;
       map.canvas.style.width = map.canvas.style.height = `${view.size}px`;
+      map.sizeCSS = view.size;
     }
     const context = map.canvas.getContext("2d");
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -275,7 +278,7 @@ async function start() {
         handbrake: keys.has("Space"),
       },
       dt,
-      (px, pz) => wall(px, pz) || trafficBlocked(traffic.cars, px, pz),
+      blocked,
     );
     // The traffic drives on the roads, brakes for the player and goes round it.
     traffic.clock += dt;
@@ -302,15 +305,18 @@ async function start() {
     paint(minimap, minimap.view, false);
   }
   // The full map: north up, centred on the car. The car waits while the map is open.
+  function paintBigMap() {
+    const size = Math.round(Math.min(innerWidth, innerHeight) * 0.85);
+    bigmap.view = { ...minimap.view, size, metresPerPixel: 4 };
+    paint(bigmap, bigmap.view, true);
+  }
   function toggleMap(open = !bigmap.open) {
     bigmap.open = open;
     keys.clear();
     bigmap.canvas.hidden = !open;
     minimap.canvas.hidden = !driving || open;
     if (!open) return;
-    const size = Math.round(Math.min(innerWidth, innerHeight) * 0.85);
-    bigmap.view = { ...minimap.view, size, metresPerPixel: 4 };
-    paint(bigmap, bigmap.view, true);
+    paintBigMap();
     hint.textContent = "Click a street to move the car  ·  G Street View ↗  ·  M or Esc to close";
   }
   bigmap.canvas.onclick = (e) => {
@@ -329,7 +335,7 @@ async function start() {
     updateDrive(0, true);
   };
   function toggleDrive() {
-    if (!world) return;
+    if (driveButton.disabled) return;
     if (bigmap.open) toggleMap(false);
     driving = !driving;
     keys.clear();
@@ -397,13 +403,26 @@ async function start() {
     driveButton.disabled = false;
   }
   loadDrive()
-    .catch((error) => console.warn("Drive mode is off.", error))
+    .catch((error) => {
+      driveButton.textContent = "Drive unavailable";
+      driveButton.title = "Reload the page to retry loading the roads and map.";
+      console.warn("Drive mode is off.", error);
+    })
     .finally(() => (cityData = null));
   window.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey ||
+        event.altKey || event.target.closest("dialog,textarea,[contenteditable]")) return;
+    if (event.target.matches("input,select") && event.code !== "Escape") return;
+    if (event.code === "Space" && event.target.matches("button")) return;
+    if (driving && !bigmap.open && DRIVE_KEYS.has(event.code)) {
+      event.preventDefault();
+      if (!event.repeat) keys.add(event.code);
+      return;
+    }
+    // A held shortcut should never flip modes or close two layers at once.
+    if (event.repeat) return;
     if (driving && event.code === "KeyG") {
-      if (!event.isTrusted || event.repeat || event.isComposing ||
-          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
-          event.target.matches("input,select,textarea,[contenteditable]")) return;
+      if (!event.isTrusted || event.shiftKey) return;
       keys.clear();
       window.open(streetViewURL(car), "_blank", "noopener,noreferrer");
       return;
@@ -411,12 +430,12 @@ async function start() {
     const map = event.code === "KeyM" || (event.code === "Escape" && bigmap.open);
     if (driving && map) toggleMap();
     else if (bigmap.open) return;
-    else if (driving && DRIVE_KEYS.has(event.code)) {
+    else if (event.code === "Escape" && driving) toggleDrive();
+    else if (event.code === "KeyC") toggleDrive();
+    else if (event.code === "Space") {
       event.preventDefault();
-      keys.add(event.code);
-    } else if (event.code === "Escape" && driving) toggleDrive();
-    else if (event.code === "KeyC" && !event.target.matches("input,select"))
-      toggleDrive();
+      pause(!paused);
+    }
   });
   window.addEventListener("keyup", (event) => keys.delete(event.code));
   window.addEventListener("blur", () => keys.clear());
@@ -425,23 +444,14 @@ async function start() {
     dirty = true;
   };
   window.addEventListener("resize", () => {
+    if (bigmap.open) paintBigMap();
     dirty = true;
   });
-  window.addEventListener("keydown", (event) => {
-    if (
-      event.code === "Space" &&
-      !driving &&
-      !event.target.matches("input,button,select")
-    ) {
-      event.preventDefault();
-      pause(!paused);
-    }
-  });
   canvas.onpointerdown = (e) => {
+    document.activeElement.blur();
     if (driving) return;
     canvas.setPointerCapture(e.pointerId);
     pointer = e;
-    document.activeElement.blur();
     pause(true);
   };
   canvas.onpointermove = (e) => {
@@ -577,5 +587,7 @@ async function start() {
 }
 start().catch((error) => {
   console.error(error);
+  document.querySelector("nav").hidden = true;
+  document.querySelector("header span").hidden = true;
   message.textContent = error.message;
 });

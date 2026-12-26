@@ -56,10 +56,30 @@ test('a car brakes for the player in front of it', () => {
 
 test('cars far from the camera come back on a road near it', () => {
   const net = buildNetwork(ROADS);
-  const cars = spawnTraffic(net, 20, Math.random);
-  cars[0].edge = 0; cars[0].dir = 1; cars[0].s = 99;   // (99, -0): far from (-100, 0) below
-  recycle(cars, net, -100, 0, 150, 60);
-  for (const c of cars) assert.ok(Math.hypot(c.x + 100, c.z) <= 150, `car at ${c.x}, ${c.z}`);
+  const cars = spawnTraffic(net, 1, seq([0, 0.99]));
+  // The first position on the west arm is too far from the camera. The second fits.
+  recycle(cars, net, -100, 0, 150, 60, 0, seq([0.3, 0.1, 0.95, 0.3, 0.1, 0.25]));
+  assert.ok(Math.hypot(cars[0].x + 100, cars[0].z) < 60);
+});
+
+test('recycled traffic stays out of sight, even on a road through the player', () => {
+  const net = buildNetwork([{ ...ROADS[0], w: 3.5, p: [[0, 0], [200, 0]] }]);
+  const [car] = spawnTraffic(net, 1, () => 0.5);
+  Object.assign(car, { x: 1000, wait: 4, out: 2.6, shift: 2.6 });
+  recycle([car], net, 0, 0, 700, 450, 150, seq([0, 0.001, 0, 0.85]));
+  assert.ok(car.x >= 150 && car.x < 450);
+  assert.equal(car.z, 0);
+  assert.deepEqual([car.wait, car.out, car.shift], [0, 0, 0]);
+});
+
+test('a lane outside the allowed radius leaves the original car untouched', () => {
+  const net = buildNetwork([{ ...ROADS[0], p: [[0, -99], [5, -99]] }]);
+  const [car] = spawnTraffic(net, 1, () => 0.5);
+  car.x = 1000;
+  const original = { ...car };
+  // The centre line is in range, but the left lane lies at z = -100.75.
+  recycle([car], net, 0, 0, 200, 100, 0, () => 0.5);
+  assert.deepEqual(car, original);
 });
 
 test('at a junction a car prefers the bigger road', () => {
@@ -125,7 +145,18 @@ test('at a cut end of a one-way road a car starts again on another road', () => 
   const net = buildNetwork(roads);
   const [car] = spawnTraffic(net, 1, seq([0.1, 0.1, 0.5]));
   Object.assign(car, { edge: 0, dir: 1, s: 58, v: 10 });
-  stepTraffic([car], net, 0.5, seq([0.99, 0.1, 0.5]));              // no player; the next random road
-  assert.ok(car.s < 60 || car.edge === 1, `edge ${car.edge} s ${car.s}`);
+  Object.assign(car, { out: 2.6, shift: 2.6 });
+  stepTraffic([car], net, 0.5, null, seq([0.99, 0.1, 0.5]));
+  assert.equal(car.edge, 1);
+  assert.equal(car.x, 1.75);       // back in the left lane, no residual overtaking offset
   assert.ok(Number.isFinite(car.x) && Number.isFinite(car.z));
+});
+
+test('a one-way dead end never respawns a car on top of the player', () => {
+  const net = buildNetwork([{ ...CUT[0], oneway: true }, CUT[1]]);
+  const [car] = spawnTraffic(net, 1, seq([0.1, 0.98]));
+  // The first draw puts the car beside the player. The next one is 170 m away.
+  const player = { x: -1.75, z: 20 };
+  stepTraffic([car], net, 0.5, player, seq([0.99, 0.1, 0.9, 0.99, 0.1, 0.05]));
+  assert.ok(Math.hypot(car.x - player.x, car.z - player.z) >= 150);
 });
