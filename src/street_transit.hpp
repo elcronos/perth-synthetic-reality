@@ -62,6 +62,11 @@ class Transit {
         for (size_t i = 0; i < w.rows; ++i) { Stop o; o.at = P{w[i][0], w[i][1]}; o.name = p.text("stopname", "stopnameat", i); stops.push_back(o); }
         active.assign(m.data, m.data + m.size());
         services = int(m.rows); days = int(m.columns);
+        if (!times.empty()) {
+            auto [low, high] = std::minmax_element(times.begin(), times.end());
+            minTime = *low;
+            maxTime = *high;
+        }
         // Days since 1970 of the first service day.
         first = civil(h.data[0], h.data[1], h.data[2]);
         locate();
@@ -75,10 +80,9 @@ class Transit {
         double local = unix + 8 * 3600;
         int d = int(floor(local / 86400));
         secondOfDay = int(local - double(d) * 86400);
-        day = d - first;
-        stale = day >= days || day < 0;
-        if (day >= days) day = days - 7 + (day - days) % 7;
-        else if (day < 0) day = ((day % 7) + 7) % 7;
+        calendarDay = d - first;
+        stale = calendarDay >= days || calendarDay < 0;
+        day = serviceDay(calendarDay);
     }
     bool runsOn(int service, int d) const { return d >= 0 && d < days && active[size_t(service) * days + d]; }
     // Trips under way at this moment. fn(trip, seconds since it entered the map, start of its service day).
@@ -87,7 +91,7 @@ class Transit {
             int t = secondOfDay + back * 86400;
             auto lo = std::lower_bound(trips.begin(), trips.end(), t - longest - margin, [](const Trip &a, int v) { return a.start < v; });
             for (auto it = lo; it != trips.end() && it->start <= t + margin; ++it)
-                if (t <= it->start + spans[size_t(it->profile)] && runsOn(it->service, day - back)) fn(int(it - trips.begin()), t - it->start, now - t);
+                if (t <= it->start + spans[size_t(it->profile)] && runsOn(it->service, serviceDay(calendarDay - back))) fn(int(it - trips.begin()), t - it->start, now - t);
         }
     }
     void update(float dt) {
@@ -162,15 +166,26 @@ class Transit {
     // The next departures from a stop, for the sign and the HUD.
     std::vector<Call> departures(int stop, int most, int within = 3600) const {
         std::vector<Call> out;
-        auto lo = std::lower_bound(trips.begin(), trips.end(), secondOfDay - longest, [](const Trip &a, int v) { return a.start < v; });
-        for (auto it = lo; it != trips.end() && it->start <= secondOfDay + within; ++it) {
-            const Pattern &p = patterns[size_t(it->pattern)];
-            if (it->mode != Bus) continue;
-            for (int i = 0; i < p.count; ++i) {
-                if (calls[size_t(p.first + i)].first != stop) continue;
-                int t = it->start + times[size_t(timesAt[size_t(it->profile)] + i * 2 + 1)];
-                if (t >= secondOfDay && t < secondOfDay + within && runsOn(it->service, day)) out.push_back({numbers[size_t(it->head)], heads[size_t(it->head)], now - secondOfDay + t, int(it - trips.begin())});
-                break;
+        if (trips.empty() || within <= 0 || most <= 0) return out;
+        const double local = now + 8 * 3600;
+        const double midnight = now - (local - floor(local / 86400) * 86400);
+        // GTFS times can exceed 24:00. Query each service day whose departure range
+        // overlaps the requested window, and evaluate its own calendar separately.
+        for (int offset = -1; offset <= 1; ++offset) {
+            const int start = secondOfDay - offset * 86400;
+            if (start + within < trips.front().start + minTime || start > trips.back().start + maxTime) continue;
+            const int service = serviceDay(calendarDay + offset);
+            auto lo = std::lower_bound(trips.begin(), trips.end(), start - maxTime, [](const Trip &a, int v) { return a.start < v; });
+            for (auto it = lo; it != trips.end() && it->start <= start + within - minTime; ++it) {
+                const Pattern &p = patterns[size_t(it->pattern)];
+                if (it->mode != Bus || !runsOn(it->service, service)) continue;
+                for (int i = 0; i < p.count; ++i) {
+                    if (calls[size_t(p.first + i)].first != stop) continue;
+                    int t = it->start + times[size_t(timesAt[size_t(it->profile)] + i * 2 + 1)];
+                    double when = midnight + offset * 86400. + t;
+                    if (when >= now && when < now + within) out.push_back({numbers[size_t(it->head)], heads[size_t(it->head)], when, int(it - trips.begin())});
+                    break;
+                }
             }
         }
         std::sort(out.begin(), out.end(), [](const Call &a, const Call &b) { return a.when < b.when; });
@@ -210,8 +225,15 @@ class Transit {
     std::vector<uint8_t> active;
     std::map<int, double> finished; // trips already driven to their end
     int first = 0;
+    int calendarDay = 0, minTime = 0, maxTime = 0;
     float since = 9;
     bool warm = true;
+
+    int serviceDay(int d) const {
+        if (d >= days) return days - 7 + (d - days) % 7;
+        if (d < 0) return ((d % 7) + 7) % 7;
+        return d;
+    }
 
     static int civil(int y, int m, int d) { // days since 1970 (Howard Hinnant's algorithm)
         y -= m <= 2;

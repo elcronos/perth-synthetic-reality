@@ -473,6 +473,19 @@ static void checkTimetable(Scene &s) {
     size_t morning = running(8.2, P{0, -700}), night = running(3.4, P{0, -700});
     printf("buses near William Street: %zu at 8:12 am, %zu at 3:24 am\n", morning, night);
     assert(morning > 12 && night < 4);
+
+    // The 00:01 bus at this stop belongs to the previous service day.
+    Life l(s);
+    constexpr double midnight = 1797436800.; // 17 December 2026, midnight in Perth
+    auto scheduled = [&](double now) {
+        l.setClock(now);
+        auto calls = l.transit.departures(447, 20, 600);
+        return std::any_of(calls.begin(), calls.end(), [&](const auto &c) {
+            return c.trip == 31960 && c.when == midnight + 60;
+        });
+    };
+    assert(scheduled(midnight - 30) && scheduled(midnight));
+    assert(!scheduled(midnight + 60.5));
 }
 
 static void checkPeople(Scene &s) {
@@ -568,9 +581,14 @@ static void checkPlay(Scene &s) {
     p.takeOff();
     run(3, never);
     assert(p.aerial() && p.camera().position.y > p.life.car.p.y + 20);
+    p.cruise();
+    assert(p.tour);
     p.comeDown();
     p.tick(1 / 60.f, in);
-    assert(p.mode == Play::Driving);
+    assert(p.mode == Play::Driving && !p.tour);
+    p.takeOff();
+    assert(p.aerial() && !p.tour);
+    p.comeDown();
     // Wait beside a bus stop, then board, ride and step off.
     p.life.setClock(day + 8.1 * 3600);
     p.begin(q.at, yawOf(q.dir));
@@ -591,6 +609,15 @@ static void checkPlay(Scene &s) {
         }
     }
     assert(aboard);
+    // Change the time immediately after boarding, before the next tick copies the bus ID.
+    auto *coach = p.agent(p.bus);
+    auto *service = p.life.transit.runOf(p.bus);
+    assert(coach && service);
+    const double late = p.life.transit.late(*service);
+    const int next = service->next;
+    p.restock(t -= 900);
+    assert(p.agent(p.bus) == coach && p.life.transit.runOf(p.bus) == service);
+    assert(service->next == next && service->open && fabs(p.life.transit.late(*service) - late) < .001);
     V start = p.camera().position;
     bool left = false;
     for (int k = 0; k < 30 * 900 && !left; ++k) { // out of the bus station and through the lights to a later stop
@@ -611,6 +638,18 @@ static void checkPlay(Scene &s) {
         for (float v : sound) { assert(std::isfinite(v)); peak = std::max(peak, fabsf(v)); }
     }
     assert(peak > .002f && peak < 1.5f);
+
+    // A clock jump refreshes everyone else's traffic without dropping autopilot.
+    p.begin(q.at, yawOf(q.dir));
+    p.cruise();
+    auto *driver = p.life.driver();
+    assert(driver && p.cruising());
+    p.restock(p.life.now + 900);
+    p.tick(1 / 60.f, {});
+    assert(p.cruising() && p.life.driver() == driver && p.life.pilot == driver->id);
+    p.recover();
+    p.tick(1 / 60.f, {});
+    assert(!p.cruising() && !p.life.driver());
 }
 
 // Both stairs of the DNA Tower can be climbed by keeping to the middle of the treads.

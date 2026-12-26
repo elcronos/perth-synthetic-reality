@@ -45,7 +45,30 @@ class Play {
 
     static constexpr float turn = 180 / pi; // radians to degrees
 
+    // A jump on the street clock replaces the surrounding traffic, but the
+    // vehicle carrying the player must finish its current manoeuvre or stop.
+    void restock(double time) {
+        const double jump = time - life.now;
+        life.setClock(time);
+        auto &transit = life.transit;
+        const int passengerBus = mode == Riding ? bus : 0;
+        life.ridden = transit.ridden = passengerBus;
+        std::erase_if(life.traffic.agents, [&](const auto &a) {
+            return a->id != passengerBus && !(a->own && a->id == life.pilot);
+        });
+        std::erase_if(transit.runs, [&](const auto &entry) { return entry.first != passengerBus; });
+        // Keep the passenger's remaining wait and travel times relative to the new clock.
+        if (auto *run = transit.runOf(passengerBus)) run->day += jump;
+        transit.restart();
+        transit.update(0);
+        life.traffic.populate();
+        noticed = 0; // refresh the departure board on the next tick
+    }
+
     void begin(V at, float heading_) {
+        life.release();
+        life.ridden = life.transit.ridden = bus = 0;
+        tour = false;
         mode = Driving;
         life.occupied = true;
         life.car.engineOn = true;
@@ -101,6 +124,7 @@ class Play {
         if (life.scene.tunnel.at(c.position).inside) drone.position.y = life.scene.ground.surface(c.position.x, c.position.z) + 2; // up through the roof
         drone.roll = 0;
         drone.fov = 70;
+        glide = V{0, 0, 0};
         rising = 1.6f;
         mode = Flying;
         life.car.pedal = 0;
@@ -112,6 +136,7 @@ class Play {
     // Back to the street in the same way as before take-off.
     void comeDown() {
         if (mode != Flying) return;
+        tour = false;
         mode = before;
         life.occupied = before == Driving;
         life.car.handbrake = before != Driving;
@@ -176,6 +201,7 @@ class Play {
     }
     // Set the car back on its wheels at the last good place.
     void recover() {
+        life.release(); // otherwise the old driver moves the car back on the next tick
         life.placeCar(safeAt + V{0, .3f, 0}, safeYaw);
         wetFor = 0;
         eyeBase = life.car.world(driverEye());
