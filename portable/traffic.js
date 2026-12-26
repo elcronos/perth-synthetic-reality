@@ -55,8 +55,28 @@ function respawn(car, net, rand) {
   const r = rand();
   let edge = net.weights.findIndex(w => w > r);
   if (edge < 0) edge = net.weights.length - 1;
+  startOnEdge(car, net, edge, rand);
+}
+
+// A respawn is a fresh start, unlike a turn onto the next road.
+function startOnEdge(car, net, edge, rand) {
   const e = net.edges[edge];
   enter(car, net, edge, e.oneway || rand() < 0.5 ? 1 : -1, rand() * e.length);
+  car.shift = car.out = car.wait = 0;
+  car.v = e.speed * car.pace;
+}
+
+// Check the actual lane position before moving the car. If no draw fits,
+// leave it where it is and let the next update try again.
+function tryRespawn(car, net, draw, fits) {
+  const next = { pace: car.pace };
+  for (let trial = 0; trial < 24; trial++) {
+    draw(next);
+    place(next, net);
+    if (!fits(next)) continue;
+    Object.assign(car, next);
+    return;
+  }
 }
 
 export function spawnTraffic(net, n, rand = Math.random) {
@@ -64,7 +84,6 @@ export function spawnTraffic(net, n, rand = Math.random) {
   for (let i = 0; i < n; i++) {
     const car = { pace: pace(i), x: 0, z: 0, heading: 0, v: 0 };
     respawn(car, net, rand);
-    car.v = net.edges[car.edge].speed * car.pace;
     place(car, net);
     cars.push(car);
   }
@@ -144,7 +163,12 @@ export function stepTraffic(cars, net, dt, player, rand = Math.random) {
       const all = net.out[node];
       const onward = all.filter(o => o.edge !== car.edge);
       const options = onward.length ? onward : all;     // a dead end: turn round if allowed
-      if (!options.length) { respawn(car, net, rand); break; }
+      if (!options.length) {
+        car.s = here.length;
+        tryRespawn(car, net, next => respawn(next, net, rand),
+          next => !player || Math.hypot(next.x - player.x, next.z - player.z) >= 150);
+        break;
+      }
       const pick = weighted(options, o => net.edges[o.edge].speed ** 2, rand);
       enter(car, net, pick.edge, pick.dir, left);
     }
@@ -168,16 +192,28 @@ export function recycle(cars, net, x, z, far, near, min = 0, rand = Math.random)
   if (!gone.length) return;
   const close = [];
   net.edges.forEach((e, i) => {
-    const d = ([px, pz]) => Math.hypot(px - x, pz - z);
-    if (e.length >= 0.5 && e.p.some(q => d(q) >= min && d(q) < near)) close.push(i);
+    if (e.length < 0.5) return;
+    // A road can cross the allowed area even when neither endpoint is in it.
+    const lane = laneOffset(e);
+    for (let j = 1; j < e.p.length; j++) {
+      const [ax, az] = e.p[j - 1], [bx, bz] = e.p[j];
+      const d = Math.hypot((ax + bx) / 2 - x, (az + bz) / 2 - z);
+      const radius = (e.cum[j] - e.cum[j - 1]) / 2 + lane;
+      if (d + radius >= min && d - radius < near) {
+        close.push(i);
+        break;
+      }
+    }
   });
   if (!close.length) return;
   for (const car of gone) {
-    const edge = weighted(close, i => net.edges[i].length * net.edges[i].speed ** 2, rand);
-    const e = net.edges[edge];
-    enter(car, net, edge, e.oneway || rand() < 0.5 ? 1 : -1, rand() * e.length);
-    car.v = e.speed * car.pace;
-    place(car, net);
+    tryRespawn(car, net, next => {
+      const edge = weighted(close, i => net.edges[i].length * net.edges[i].speed ** 2, rand);
+      startOnEdge(next, net, edge, rand);
+    }, next => {
+      const d = Math.hypot(next.x - x, next.z - z);
+      return d >= min && d < near;
+    });
   }
 }
 
